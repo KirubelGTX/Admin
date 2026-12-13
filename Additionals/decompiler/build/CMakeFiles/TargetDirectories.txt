@@ -1,0 +1,3 @@
+/home/Arch/project/decompiler/build/CMakeFiles/boot.dir
+/home/Arch/project/decompiler/build/CMakeFiles/edit_cache.dir
+/home/Arch/project/decompiler/build/CMakeFiles/rebuild_cache.dir
