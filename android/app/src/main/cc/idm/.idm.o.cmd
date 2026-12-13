@@ -1,0 +1,1 @@
+cmd_/home/Arch/project/Admin/android/app/src/main/cc/idm/idm.o := aarch64-linux-gnu-ld -EL  -maarch64elf   -r -o /home/Arch/project/Admin/android/app/src/main/cc/idm/idm.o /home/Arch/project/Admin/android/app/src/main/cc/idm/main.o 
