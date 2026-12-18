@@ -1,7 +1,0 @@
-{
-	"InstallScripts" : 
-	[
-		"/home/Arch/project/decompiler/build/cmake_install.cmake"
-	],
-	"Parallel" : false
-}

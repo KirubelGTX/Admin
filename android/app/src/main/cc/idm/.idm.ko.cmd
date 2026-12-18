@@ -1,1 +1,0 @@
-cmd_/home/Arch/project/Admin/android/app/src/main/cc/idm/idm.ko := aarch64-linux-gnu-ld -r -EL  -maarch64elf -T ./scripts/module-common.lds -T ./arch/arm64/kernel/module.lds  --build-id  -o /home/Arch/project/Admin/android/app/src/main/cc/idm/idm.ko /home/Arch/project/Admin/android/app/src/main/cc/idm/idm.o /home/Arch/project/Admin/android/app/src/main/cc/idm/idm.mod.o ;  true

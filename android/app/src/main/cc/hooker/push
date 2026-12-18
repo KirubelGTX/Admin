@@ -1,1 +1,0 @@
-adb push AdminHook.ko /data/local/tmp/

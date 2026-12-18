@@ -1,1 +1,0 @@
-cat /sys/fs/pstore/console-ramoops-0 > /sdcard/Download/last_panic.txt

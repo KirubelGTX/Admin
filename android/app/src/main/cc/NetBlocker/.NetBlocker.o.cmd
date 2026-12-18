@@ -1,1 +1,0 @@
-cmd_/home/Arch/project/Admin/android/app/src/main/cc/NetBlocker/NetBlocker.o := aarch64-linux-gnu-ld -EL  -maarch64elf   -r -o /home/Arch/project/Admin/android/app/src/main/cc/NetBlocker/NetBlocker.o /home/Arch/project/Admin/android/app/src/main/cc/NetBlocker/Main.o 

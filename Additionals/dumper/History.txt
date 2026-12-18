@@ -1,3 +1,0 @@
-{"mode": "dump", "project": "/home/Arch/project/Admin", "target": "/home/Arch/project/Admin", "output": "/home/Arch/Downloads/dump.txt"}
-{"mode": "extract", "input": null, "output": "/home/Arch/Downloads/extract.txt"}
-{"mode": "split", "input": "/home/Arch/Downloads/dump.txt", "folder": "/home/Arch/Downloads", "chunk": 15}
