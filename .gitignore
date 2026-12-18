@@ -49,3 +49,5 @@ app.*.map.json
 /android/app/src/main/cc/libpcap/
 /clean.sh
 /android/app/src/main/keys/
+/Additionals/Map/
+/push

@@ -1,0 +1,10 @@
+/home/Arch/project/Admin/android/app/src/main/cc/LocalBlaster/build/libpcap/CMakeFiles/SerializeTarget.dir
+/home/Arch/project/Admin/android/app/src/main/cc/LocalBlaster/build/libpcap/CMakeFiles/pcap_static.dir
+/home/Arch/project/Admin/android/app/src/main/cc/LocalBlaster/build/libpcap/CMakeFiles/uninstall.dir
+/home/Arch/project/Admin/android/app/src/main/cc/LocalBlaster/build/libpcap/CMakeFiles/check.dir
+/home/Arch/project/Admin/android/app/src/main/cc/LocalBlaster/build/libpcap/CMakeFiles/edit_cache.dir
+/home/Arch/project/Admin/android/app/src/main/cc/LocalBlaster/build/libpcap/CMakeFiles/rebuild_cache.dir
+/home/Arch/project/Admin/android/app/src/main/cc/LocalBlaster/build/libpcap/CMakeFiles/list_install_components.dir
+/home/Arch/project/Admin/android/app/src/main/cc/LocalBlaster/build/libpcap/CMakeFiles/install.dir
+/home/Arch/project/Admin/android/app/src/main/cc/LocalBlaster/build/libpcap/CMakeFiles/install/local.dir
+/home/Arch/project/Admin/android/app/src/main/cc/LocalBlaster/build/libpcap/CMakeFiles/install/strip.dir

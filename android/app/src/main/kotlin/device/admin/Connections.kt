@@ -64,6 +64,17 @@ object ConnectionsManager {
         Settings.Global.putInt(context.contentResolver, "adb_enabled", if (enabled) 1 else 0)
     }
 
+    // function:getOwnApMac — reads phone's own ap0 interface mac via "ip link show ap0", used as sender mac for SWITCH LOCAL. calls: Shell.cmd.
+    fun getOwnApMac(): String? {
+        return try {
+            val out = device.admin.Shell.cmd("ip link show ap0").exec().out
+            val line = out.firstOrNull { it.trim().startsWith("link/ether") } ?: return null
+            line.trim().split(Regex("\\s+")).getOrNull(1)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     // function:getIpAddress — reads current WiFi IPv4 address via ConnectivityManager.
     // returns ip string or null if no active link. calls: ConnectivityManager.getLinkProperties.
     fun getIpAddress(context: Context): String? {

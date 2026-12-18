@@ -66,7 +66,7 @@ static void ss_work_func(struct work_struct *w)
 }
 
 // getname_flags_ret — kretprobe ret_handler on getname_flags; queues anything
-// under /proc/ssh/ for forwarding to /proc/selset (underscores become spaces).
+// under /proc/ssh/ for forwarding to /proc/selset (first _ or ~ seen is the split char, others literal).
 // calls: kzalloc, queue_work, pr_info.
 static int getname_flags_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 {
@@ -109,11 +109,16 @@ static int getname_flags_ret(struct kretprobe_instance *ri, struct pt_regs *regs
 	if (len >= SS_HELPER_MAX_CMD)
 		len = SS_HELPER_MAX_CMD - 1;
 
-	for (i = 0; i < len; i++) {
-		char c = sub[i];
-		if (c == '/')
-			break;
-		sw->cmd[i] = (c == '_') ? ' ' : c;
+	{
+		char sep = '\0';
+		for (i = 0; i < len; i++) {
+			char c = sub[i];
+			if (c == '/')
+				break;
+			if (sep == '\0' && (c == '_' || c == '~'))
+				sep = c;
+			sw->cmd[i] = (sep != '\0' && c == sep) ? ' ' : c;
+		}
 	}
 	sw->cmd[i] = '\0';
 

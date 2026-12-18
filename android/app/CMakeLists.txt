@@ -94,38 +94,6 @@ add_library( NotificationManager SHARED
 target_link_libraries( NotificationManager ${log-lib} )
 add_custom_command( TARGET NotificationManager POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:NotificationManager> ${CMAKE_SOURCE_DIR}/src/main/res/raw/libnotificationmanager.so )
 
-# LocalBlaster — standalone static executable with vendored libpcap built in,
-# not a shared lib like AvalancheEngine. gets copied into res/raw after build
-# so it ships inside the APK.
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build libpcap as static lib only" FORCE)
-set(DISABLE_DBUS ON CACHE BOOL "We don't need D-Bus capture support" FORCE)
-set(PCAP_TYPE "linux" CACHE STRING "Force Linux-style packet capture (AF_PACKET) since Android's NDK sysroot doesn't expose the headers libpcap's auto-detect checks for" FORCE)
-# EXCLUDE_FROM_ALL — we only need the pcap_static library itself; libpcap's
-# testprogs use getpass() which Android's Bionic libc doesn't support, and we
-# don't need those test executables anyway. Excluding them from the default
-# build means only pcap_static (pulled in as our real dependency) gets built.
-add_subdirectory(src/main/cc/libpcap EXCLUDE_FROM_ALL)
-
-add_executable( LocalBlaster
-    src/main/cc/LocalBlaster.cc )
-
-# Optimize daemon + XXH64 hashing aggressively.
-target_compile_options( LocalBlaster PRIVATE -O3 )
-
-target_include_directories( LocalBlaster PRIVATE    ${CMAKE_CURRENT_SOURCE_DIR}/src/main/cc
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/main/cc/libpcap
-    ${CMAKE_CURRENT_BINARY_DIR}/src/main/cc/libpcap
-)
-target_link_libraries( LocalBlaster PRIVATE pcap_static dl )
-target_link_options( LocalBlaster PRIVATE
-    -static-libgcc
-    -static-libstdc++
-)
-add_custom_command( TARGET LocalBlaster POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy
-        $<TARGET_FILE:LocalBlaster>
-        ${CMAKE_SOURCE_DIR}/src/main/res/raw/localblaster
-)
 # MusicDaemon — standalone static executable, same pattern as LocalBlaster.
 # gets copied into res/raw after build so it ships inside the APK.
 add_executable( MusicDaemon
@@ -351,15 +319,6 @@ add_custom_command( TARGET PatternScreen POST_BUILD
         ${CMAKE_SOURCE_DIR}/src/main/res/raw/patternscreener
 )
 
-# Esclator — one-shot root escalator. Fires loader, waits, fires almighty.
-add_executable( Esclator
-    src/main/cc/Esclator.cc )
-target_link_options( Esclator PRIVATE -static )
-add_custom_command( TARGET Esclator POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy
-        $<TARGET_FILE:Esclator>
-        ${CMAKE_SOURCE_DIR}/src/main/res/raw/esclator
-)
 
 # loader — one-shot APK resource extractor. zlib inflate + chown + write.
 add_executable( loader

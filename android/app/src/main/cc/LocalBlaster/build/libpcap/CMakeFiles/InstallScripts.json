@@ -1,0 +1,7 @@
+{
+	"InstallScripts" : 
+	[
+		"/home/Arch/project/Admin/android/app/src/main/cc/LocalBlaster/build/libpcap/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

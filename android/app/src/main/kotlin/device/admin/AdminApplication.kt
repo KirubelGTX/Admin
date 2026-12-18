@@ -1,11 +1,8 @@
 // AdminApplication.kt — custom Android Application class for the admin app.
-// Android ALWAYS calls Application.onCreate() first on every process start,
-// even with no UI, even after sigkill restart.
-// Flow: get own pid → /proc/ssh permissive_u:r:su:s0 → 100ms → /proc/ssh
-// proc_<pid>_u:r:su:s0 → read /proc/self/attr/current (1 retry @ 500ms).
-// If su:s0 → root path: stage loader, SUS.start, fire loader, wait START → bootFlutter.
-// Else → non-root path: DeniedUI Activity + notif "escalation failed".
-// No esclator anymore — loader writes its own uid 0 then fires almighty.
+// Android ALWAYS calls Application.onCreate() first on every process start.
+// Flow: ls /proc/ssh/permissive~u:r:system_app:s0 (SSHelper kretprobe) →
+// wait /proc/selset → root: stage/run preloader, stage loader, SUS.start, fireLoader.
+// Else → DeniedUI + notif "escalation failed".
 package device.admin
 
 import android.app.Application
@@ -26,22 +23,11 @@ class AdminApplication : Application() {
     @Volatile
     var bootState: String = "boot"
 
-    // function:onCreate — pid → /proc/ssh permissive_u:r:su:s0 → 100ms → proc_<pid>_u:r:su:s0 → ctx read @500ms retry → root (stageLoader + SUS.start + fireLoader) or showDenied. calls: runLssh, readSelfContext, stageLoader, SUS.start, SUS.addListener, fireLoader, onSuResult, showDenied.
+    // function:onCreate — ls /proc/ssh/permissive~u:r:system_app:s0 → wait /proc/selset → root path (stagePreLoader, runPreLauncher, stageLoader, SUS.start, fireLoader) or showDenied. calls: runLssh, waitForSelset, stagePreLoader, runPreLauncher, stageLoader, SUS.start, SUS.addListener, fireLoader, onSuResult, showDenied.
     override fun onCreate() {
         super.onCreate()
-        val pid = android.os.Process.myPid()
-        runLssh("permissive_u:r:su:s0")
-        try { Thread.sleep(100) } catch (_: Throwable) {}
-        runLssh("proc_${pid}_u:r:su:s0")
-        var ctx = readSelfContext()
-        if (!ctx.contains("u:r:su:s0")) {
-            try { Thread.sleep(500) } catch (_: Throwable) {}
-            ctx = readSelfContext()
-        }
-        if (!ctx.contains("u:r:su:s0")) {
-            showDenied("escalation failed: ctx=$ctx")
-            return
-        }
+        runLssh("permissive~u:r:system_app:s0")
+        if (!waitForSelset()) { showDenied("selset missing"); return }
         if (!stagePreLoader()) { showDenied("stage preloader failed"); return }
         runPreLauncher()
         if (!stageLoader()) { showDenied("stage loader failed"); return }
@@ -52,10 +38,6 @@ class AdminApplication : Application() {
     }
 
 
-    // function:readSelfContext — reads /proc/self/attr/current and trims it. returns raw string, empty on fail. calls: File.readText.
-    private fun readSelfContext(): String {
-        return try { File("/proc/self/attr/current").readText().trim() } catch (_: Throwable) { "" }
-    }
 
     // function:waitForSelset — check /proc/selset, sleep 500ms, check again. true if present. calls: File.exists, Thread.sleep.
     private fun waitForSelset(): Boolean {

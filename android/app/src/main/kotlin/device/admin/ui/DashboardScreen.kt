@@ -37,10 +37,17 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import device.admin.Shell
+import device.admin.ui.MapView.MapScreen
+import device.admin.MapView.mapFilesReady
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.system.exitProcess
 
 data class DashItem(val label: String, val icon: ImageVector, val color: Color)
+
+val mapItem = DashItem("Map", Icons.Rounded.Map, Color(0xFF9BFFC9))
 
 val dashItems = listOf(
     DashItem("Activity",        Icons.Rounded.ListAlt,          Color(0xFF64FFDA)),
@@ -58,10 +65,12 @@ val dashItems = listOf(
     DashItem("Bandwidth Lock",  Icons.Rounded.WifiTethering,    Color(0xFFFFAB40)),
     DashItem("Soft Reboot",     Icons.Rounded.RestartAlt,       Color(0xFFFF5252)),
     DashItem("Enforcement",     Icons.Rounded.WifiTethering,    Color(0xFF69FF47)),
+    DashItem("Hotspot Devices", Icons.Rounded.Router,           Color(0xFFA7FFEB)),
 )
 
 // function:screenForLabel — maps a dashboard button label to the screen key it opens. calls: nothing.
 val screenForLabel = mapOf(
+    "Map"            to "map",
     "Activity"       to "activity",
     "Terminal"       to "terminal",
     "File Transfer"  to "filemanager",
@@ -76,6 +85,7 @@ val screenForLabel = mapOf(
     "Screenshot"     to "screenshot",
     "Bandwidth Lock" to "bandwidthlock",
     "Enforcement"    to "enforcement",
+    "Hotspot Devices" to "hotspotdevices",
 )
 
 // class:BoxSlot — one transition box: animation values, page key, phase (0 idle, 1 opening, 2 open, 3 closing), page-on flag, start rect, color, running job. calls: nothing.
@@ -190,6 +200,7 @@ fun SlotLayer(s: BoxSlot, masterPassword: String, boxSize: IntSize, onOpen: () -
 @Composable
 fun PageHost(key: String, masterPassword: String, onBack: () -> Unit) {
     when (key) {
+        "map"           -> MapScreen()
         "activity"      -> ActivityScreen(masterPassword = masterPassword, onBack = onBack)
         "terminal"      -> TerminalScreen(onBack = onBack)
         "connections"   -> ConnectionsScreen(onBack = onBack)
@@ -204,6 +215,7 @@ fun PageHost(key: String, masterPassword: String, onBack: () -> Unit) {
         "volume"        -> VolumeControlScreen(onBack = onBack)
         "permissions"   -> PermissionsScreen(onBack = onBack)
         "enforcement"   -> EnforcementScreen(onBack = onBack)
+        "hotspotdevices" -> HotspotDevicesScreen(onBack = onBack)
     }
 }
 
@@ -215,10 +227,12 @@ fun DashboardBody(isPageOpen: () -> Boolean, onOpen: (String, Rect, Color) -> Un
     var showId by remember { mutableIntStateOf(0) }
     var seenId by remember { mutableIntStateOf(-1) }
     var wasAway by remember { mutableStateOf(false) }
+    var mapCheckId by remember { mutableIntStateOf(0) }
     val lifeOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
     DisposableEffect(lifeOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) wasAway = true
+            if (event == Lifecycle.Event.ON_RESUME) mapCheckId++
             if (event == Lifecycle.Event.ON_RESUME && wasAway) {
                 wasAway = false
                 if (!isPageOpen()) showId++
@@ -229,8 +243,21 @@ fun DashboardBody(isPageOpen: () -> Boolean, onOpen: (String, Rect, Color) -> Un
     }
 
 
+    var mapReady by remember { mutableStateOf(false) }
+    LaunchedEffect(mapCheckId) { mapReady = withContext(Dispatchers.IO) { mapFilesReady() } }
     val scrollState = rememberScrollState()
     var showRebootDialog by remember { mutableStateOf(false) }
+    var rebooting by remember { mutableStateOf(false) }
+
+    if (rebooting) {
+        AlertDialog(
+            onDismissRequest = {},
+            containerColor = CardBg,
+            title = { Text("Rebooting...", color = Color.White) },
+            text = { CircularProgressIndicator(color = CyanAccent) },
+            confirmButton = {}
+        )
+    }
 
     if (showRebootDialog) {
         AlertDialog(
@@ -241,7 +268,8 @@ fun DashboardBody(isPageOpen: () -> Boolean, onOpen: (String, Rect, Color) -> Un
             confirmButton = {
                 TextButton(onClick = {
                     showRebootDialog = false
-                    // TODO: wire to Broker.softReboot() later
+                    rebooting = true
+                    Shell.cmd("killall -9 zygote64").submit { rebooting = false }
                 }) { Text("Yes", color = Color(0xFFFF5252), fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
@@ -279,8 +307,8 @@ fun DashboardBody(isPageOpen: () -> Boolean, onOpen: (String, Rect, Color) -> Un
             Icon(Icons.Rounded.Shield, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(72.dp))
             Spacer(Modifier.height(32.dp))
 
-            val leftItems  = dashItems.filterIndexed { i, _ -> i % 2 == 0 }
-            val rightItems = dashItems.filterIndexed { i, _ -> i % 2 != 0 }
+            val leftItems  = (if (mapReady) dashItems + mapItem else dashItems).filterIndexed { i, _ -> i % 2 == 0 }
+            val rightItems = (if (mapReady) dashItems + mapItem else dashItems).filterIndexed { i, _ -> i % 2 != 0 }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

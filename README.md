@@ -371,9 +371,11 @@ No license information has been established in this project documentation. Refer
 
 ---
 
+---
+
 ## Appendix: Full File Listing
 
-Every file in the project tree (79 folders, 535 files), one line each, grouped by folder — generated from a full directory dump so it stays in sync with what's actually on disk. Entries without a leading file-comment (mostly binaries, resources, and compiled artifacts) are labeled by file type instead of guessed at.
+Every file in the project tree (82 folders, 589 files), one line each, grouped by folder — generated from the source directory dump. Entries without a useful leading file-comment are labeled by file type instead of guessed at.
 
 <details>
 <summary><strong>Click to expand full file listing</strong></summary>
@@ -484,7 +486,6 @@ Every file in the project tree (79 folders, 535 files), one line each, grouped b
 - **IconManager.cc** — IconManager.cc — JNI shared library for sending app icon PNG frames to PC...
 - **Launcher.cc** — Launcher.cc — one-shot supervisor for UIMD...
 - **Loader.cc** — Loader.cc — one-shot APK resource extractor...
-- **LocalBlaster.cc** — LocalBlaster.cc — background daemon (Linux + Android)...
 - **ModHelper.cc** — ModHelper.cc — one-shot helper that whitelists its own pid via /proc/selset then loads or unloads any kernel module by path/name via raw...
 - **MusicDaemon.cc** — MusicDaemon.cc New flow: 1. create /data/admin/MusicD/command and listen on it 2. connect to TouchServer command socket 3...
 - **NotificationManager.cc** — NotificationManager.cc — JNI shared library for sending notifications to PC...
@@ -606,6 +607,57 @@ Every file in the project tree (79 folders, 535 files), one line each, grouped b
 - **Classifier.h** — Classifier.h — declarations for GestureEngine's classification brain...
 - **Types.h** — Types.h — shared data types for GestureEngine helper lib...
 - **main.cc** — main.cc — GestureEngine helper lib entry (one-shot)...
+
+#### `android/app/src/main/cc/LocalBlaster/`
+
+- **AutoStart.cc** — AutoStart.cc — skips the manual START questions: picks an interface by prefix, grabs MACs and jumps straight to BLASTING,
+- **AutoStart.h** — AutoStart.h — declarations for the two auto-start paths: START_D_WLAN/START_D_AP command and the startup auto file.
+- **BigChunk.cc** — BigChunk.cc — big mode (>500MB) sender helper: loads one 500MB chunk of the file into a fresh 505MB buffer.
+- **BigChunk.h** — BigChunk.h — declaration of load_big_chunk (sender side of big-file mode).
+- **BlastSend.cc** — BlastSend.cc — builds ethernet frames (or USB typed packets) for each lane and sends them: handshake 0x9999,
+- **BlastSend.h** — BlastSend.h — declarations for the blast_* functions that put one payload on the wire (pcap or USB).
+- **CashMem.cc** — CashMem.cc — talks to the CASHMEM daemon: fetches shared-memory fds, maps all 10 streaming blocks,
+- **CashMem.h** — CashMem.h — StreamBlock struct, the shared streaming blocks (video/audio/clip/vd/notif in+out), their locks,
+- **Commands.cc** — Commands.cc — runs every incoming socket message: command lines go through the mode state machine
+- **Commands.h** — Commands.h — declarations for the two socket data handlers: command socket lines and message socket payloads.
+- **Config.h** — Config.h — every #define constant shared by the LocalBlaster files (ethertypes, paths, stream sizes, USB types, file-transfer sizes).
+- **FileRecv.cc** — FileRecv.cc — receiver timer: checks the current batch every 5ms, sends BOK/DN when it is complete,
+- **FileRecv.h** — FileRecv.h — declaration of the 5ms timer thread that drives batch confirmation (BOK/DN), repair requests (PR) and PC pings.
+- **FileSend.cc** — FileSend.cc — file-transfer sender: loads the file, blasts one batch of packets per call, controls the send thread
+- **FileSend.h** — FileSend.h — sender side of file transfer: send thread control, data packet builder, batch sender.
+- **Globals.cc** — Globals.cc — defines the shared state variables declared in Globals.h and resets the file-transfer ones.
+- **Globals.h** — Globals.h — extern declarations of the shared state used by many LocalBlaster files
+- **HashDisk.cc** — HashDisk.cc — receiver workers: one thread verifies XXH64 of each packet, the next batches verified packets
+- **HashDisk.h** — HashDisk.h — receiver pipeline: HashTask/DiskTask structs, their queues + worker thread state, and the two worker functions.
+- **Listener.cc** — Listener.cc — the receive loop: reads packets from pcap or USB, sorts them by lane (message, stream, file data,
+- **Listener.h** — Listener.h — declaration of the sniff/receive thread that reads packets (pcap or USB) and routes them by ethertype and mode.
+- **MacParse.cc** — MacParse.cc — turns text into numbers/MACs and reads MACs from the kernel or receiver.txt.
+- **MacParse.h** — MacParse.h — declarations for mac/number parsing helpers and interface mac lookup.
+- **Main.cc** — Main.cc — daemon entry: makes the socket dir + both listening sockets, starts the background threads,
+- **ModeState.cc** — ModeState.cc — owns the global state machine variable "mode" and turns it into a readable name.
+- **ModeState.h** — ModeState.h — the Mode enum (daemon state machine) plus the global mode variable and mode_name().
+- **Pack24.cc** — Pack24.cc — packs/unpacks 24-bit big-endian numbers used in the file-transfer packet headers.
+- **Pack24.h** — Pack24.h — declarations for the 24-bit big-endian pack/unpack helpers.
+- **PcapLink.cc** — PcapLink.cc — owns the libpcap capture + transmit handles and everything that lists, finds or opens interfaces.
+- **PcapLink.h** — PcapLink.h — declarations for the libpcap wire: handles, safe send, interface list/find/open.
+- **PipeLink.cc** — PipeLink.cc — wire over the NetCon pipe socket: each typed packet travels as [type][len hi][len lo][data],
+- **PipeLink.h** — PipeLink.h — declarations for the NetCon pipe wire: USB-style send/recv plus the startup call that plugs it in.
+- **README.txt** — Text documentation
+- **SendAll.cc** — SendAll.cc — everything that writes text to connected unix-socket clients: reliable send, best-effort send,
+- **SendAll.h** — SendAll.h — declarations for socket send helpers and client broadcast/log helpers.
+- **SpeedTest.cc** — SpeedTest.cc — two-phase link speed test (forward then backward, 5s flood each) on its own wire lane.
+- **SpeedTest.h** — SpeedTest.h — speed test state (0x9996 / USB 0x04 lane) + the sender and packet handler.
+- **StreamRecv.cc** — StreamRecv.cc — receives stream frames: reassembles chunks per stream type, then a writer thread drops each
+- **StreamRecv.h** — StreamRecv.h — incoming stream side: async ring-writer queue (owned here, started by Main) and its functions.
+- **StreamSend.cc** — StreamSend.cc — sends stream frames: reads new frames from an outgoing ring, chops them into chunks and blasts
+- **StreamSend.h** — StreamSend.h — outgoing stream side: async sender job queue (owned here, started by Main) and its functions.
+- **Unfinished.cc** — Unfinished.cc — resume support: saves/reads/deletes unfinishedN.txt files, saves partial downloads to disk
+- **Unfinished.h** — Unfinished.h — resume support: UnfinishedState struct and the unfinishedN.txt read/write/delete + resume + save functions.
+- **UsbLink.cc** — UsbLink.cc — defines the USB link state: g_linkMode switches the wire between pcap (LOCAL) and usbc.so (USB).
+- **UsbLink.h** — UsbLink.h — USB link mode state: LinkMode enum, g_linkMode and the usbc.so function pointers.
+- **Watchdog.cc** — Watchdog.cc — background thread that aborts a file transfer idle for more than 10s, saves partial state
+- **Watchdog.h** — Watchdog.h — declaration of the 10s idle watchdog thread for file transfers.
+- **build.sh** — Shell build script
 
 #### `android/app/src/main/cc/NetBlocker/`
 
@@ -950,6 +1002,15 @@ Every file in the project tree (79 folders, 535 files), one line each, grouped b
 - **Scanner.kt** — Scanner.kt — reads installed apps and live processes, sends signals...
 - **ZipList.kt** — ZipList.kt — lists one folder through the file manager daemon. Parses "[a.folder,b.file]", keeps folders and .zip files, folders first...
 
+#### `android/app/src/main/kotlin/device/admin/MapView/`
+
+- **GpsEngine.kt** — GpsEngine.kt — own MapLibre location engine, asks Android's gps chip first and uses network only when gps is silent.
+- **MapHost.kt** — MapHost.kt — creates the MapLibre map view and loads the offline style.
+- **MapLocation.kt** — MapLocation.kt — turns on the blue location dot and makes the camera follow the phone.
+- **MapMode.kt** — MapMode.kt — saves and loads the map dark/light mode as a tiny text file.
+- **MapPaths.kt** — MapPaths.kt — holds the phone path of the offline map style file.
+- **MapStylePick.kt** — MapStylePick.kt — picks which style file to load, falls back to the other mode if the wanted file is missing.
+
 #### `android/app/src/main/kotlin/device/admin/ui/`
 
 - **ActivityScreen.kt** — ActivityScreen.kt — real-time log feed, hotspot toggle + randomize, CM/MS daemon mode pill, and send-to-PC input...
@@ -991,6 +1052,10 @@ Every file in the project tree (79 folders, 535 files), one line each, grouped b
 - **SignalSheet.kt** — SignalSheet.kt — nested sheet that sends a signal to one process. Lists SIGINT, SIGKILL, SIGCONT, SIGTERM, SIGSTOP...
 - **VolumeDialog.kt** — VolumeDialog.kt — dialog to set or remove an app's volume preset. Toggle ON/OFF plus a slider up to the max music volume...
 - **ZipPickerDialog.kt** — ZipPickerDialog.kt — small folder browser to pick a backup .zip. Starts at /data/admin/backup, folders open on tap, only .zip files show...
+
+#### `android/app/src/main/kotlin/device/admin/ui/MapView/`
+
+- **MapScreen.kt** — MapScreen.kt — Map page of the dashboard, shows the offline map full screen.
 
 #### `android/app/src/main/res/`
 

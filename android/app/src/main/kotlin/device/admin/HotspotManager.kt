@@ -9,8 +9,7 @@ import android.util.Log
 import java.security.SecureRandom
 import java.security.MessageDigest
 
-// object:HotspotManager — singleton that owns all hotspot logic.
-// calls: UniversalM.onHotspotLost, UniversalM.onHotspotClientChanged, Shell.cmd.
+// object:HotspotManager — singleton that owns all hotspot logic. calls: Shell.cmd, EngineBrain, LogStore.
 object HotspotManager {
 
     private const val TAG = "HotspotManager"
@@ -27,17 +26,13 @@ object HotspotManager {
     // var:receiverMacPath — where LocalBlaster.cc reads the receiver mac for auto-start blasting.
     private const val RECEIVER_MAC_PATH = "/data/admin/LocalBlaster/receiver.txt"
 
-    // function:init — registers SoftApCallback via reflection to watch client changes.
-    // must be called once from MainActivity after app starts.
-    // calls: WifiManager.registerSoftApCallback, onClientsChanged.
     // var:notifChannelCreated — makes sure we only create the channel once.
     private var notifChannelCreated = false
 
     // var:enforceHotspot — public flag, settable from any other kotlin file. when true, enforcer turns hotspot back on after it goes OFF.
     @Volatile var enforceHotspot: Boolean = false
 
-    // function:notify — posts a hotspot status notification with given title and message.
-    // calls: NotificationManager.notify, NotificationChannel.
+    // function:notify — posts a hotspot status notification. calls: NotificationManager.notify, NotificationChannel.
     private fun notify(ctx: Context, title: String, msg: String) {
         val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
         if (!notifChannelCreated) {
@@ -58,6 +53,7 @@ object HotspotManager {
         nm.notify(System.currentTimeMillis().toInt(), notif)
     }
 
+    // function:init — registers SoftApCallback via reflection, called once from MainActivity. calls: WifiManager.registerSoftApCallback, onClientsChanged.
     fun init(ctx: Context) {
         try {
             val wifiManager = ctx.getSystemService(android.net.wifi.WifiManager::class.java)
@@ -140,9 +136,6 @@ object HotspotManager {
         }.start()
     }
 
-    // function:onClientsChanged — fired by SoftApCallback when client count changes.
-    // if 0 clients → restart bluetooth dance loop via BluetoothConnection.init.
-    // calls: BluetoothConnection.init.
     // var:pendingClientCheck — debounce handler so dual-band double-fires don't confuse us.
     private val debounceHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var pendingClientCheck: Runnable? = null
@@ -152,14 +145,14 @@ object HotspotManager {
     @Volatile private var lastResetAt = 0L
     // var:connectedMacs — last known list of MACs on the hotspot, used for join/leave diffs 📋
     @Volatile private var connectedMacs: List<String> = emptyList()
+    // function:getConnectedMacs — returns the last known hotspot MAC list. calls: nothing.
+    fun getConnectedMacs(): List<String> = connectedMacs
     @Volatile
     private var macGrabberThread: Thread? = null
 
 
 
-    // function:fireNotifReset — calls NotifManagerBridge.resetState() on a thread,
-    // logs the summary line. no own dedup — piggybacks on fireClipboardReset's 2s gate
-    // since both are always called together. calls: NotifManagerBridge.resetState, LogStore.push.
+    // function:fireNotifReset — resets notif state on a thread and logs summary. calls: NotifManagerBridge.resetState, LogStore.push.
     private fun fireNotifReset() {
         Thread {
             try {
@@ -171,9 +164,7 @@ object HotspotManager {
         }.start()
     }
 
-    // function:fireClipboardReset — opens LocalSocket to clipboard daemon, sends "reset",
-    // logs reply. dedup: skips if a reset fired <2s ago (covers count→0 then OFF double-fire).
-    // calls: LocalSocket.connect, LogStore.push.
+    // function:fireClipboardReset — sends "reset" to clipboard daemon (2s dedup). calls: LocalSocket.connect, LogStore.push.
     private fun fireClipboardReset() {
         val now = System.currentTimeMillis()
         if (now - lastResetAt < 2000L) return
@@ -197,6 +188,7 @@ object HotspotManager {
         }.start()
     }
 
+    // function:onClientsChanged — debounced handler for client count changes. calls: DaemonSocket.sendCommand, Shell.restart, fireClipboardReset, fireNotifReset, getConnected, notify, EngineBrain.checkTrustedAndDeploy.
     private fun onClientsChanged(count: Int, cbMacs: List<String>?) {
         // cancel previous pending fire, only act on the last one after 300ms
         pendingClientCheck?.let { debounceHandler.removeCallbacks(it) }
@@ -305,8 +297,7 @@ object HotspotManager {
         debounceHandler.postDelayed(run, 300)
     }
 
-    // function:isHotspotOn — checks current hotspot state via reflection.
-    // returns true if hotspot is active. calls: WifiManager.getWifiApState.
+    // function:isHotspotOn — returns true if hotspot is active, via reflection. calls: WifiManager.getWifiApState.
     fun isHotspotOn(ctx: Context): Boolean {
         return try {
             val wifiManager = ctx.getSystemService(android.net.wifi.WifiManager::class.java)
@@ -320,9 +311,7 @@ object HotspotManager {
         }
     }
 
-    // function:getConnected — reads kernel ARP table to get real connected mac addresses.
-    // returns list of mac strings, empty if hotspot off or nobody connected.
-    // calls: Shell.cmd, isHotspotOn.
+    // function:getConnected — returns live MACs from kernel ARP table + ping. calls: Shell.cmd, isHotspotOn.
     fun getConnected(ctx: Context): List<String> {
         if (!isHotspotOn(ctx)) {
             Log.d(TAG, "hotspot off — returning empty 📴")
@@ -359,8 +348,7 @@ object HotspotManager {
         }
     }
 
-    // function:getStoredMac — reads the saved pc mac from disk. returns null if not saved yet.
-    // calls: File.readText.
+    // function:getStoredMac — reads saved pc mac from disk, null if none. calls: File.readText.
     fun getStoredMac(): String? {
         return try {
             val text = java.io.File(PC_MAC_PATH).readText().trim()
@@ -368,8 +356,7 @@ object HotspotManager {
         } catch (e: Exception) { null }
     }
 
-    // function:saveMac — writes pc mac to disk in "deployed for [mac]" format.
-    // calls: File.writeText.
+    // function:writeLastConnectedTime — writes current epoch ms to LastConnectedTime.txt. calls: File.writeText, LogStore.push.
     fun saveMac(mac: String) {
         try {
             java.io.File(PC_MAC_PATH).parentFile?.mkdirs()
@@ -380,8 +367,7 @@ object HotspotManager {
         }
     }
 
-    // function:writeLastConnectedTime — overwrites /data/admin/Configurations/Main/LastConnectedTime.txt
-    // with current epoch ms on every hotspot client connect OR disconnect. calls: File.writeText.
+    // function:writeLastConnectedTime — writes current epoch ms to LastConnectedTime.txt. calls: File.writeText, LogStore.push.
     private fun writeLastConnectedTime() {
         try {
             val f = java.io.File("/data/admin/Configurations/Main/LastConnectedTime.txt")
@@ -394,9 +380,7 @@ object HotspotManager {
         }
     }
 
-    // function:writeReceiverMac — writes a single plain mac string into
-    // /data/admin/LocalBlaster/receiver.txt so LocalBlaster.cc's
-    // START_D_WLAN/START_D_AP auto-start can read it. calls: File.writeText.
+    // function:writeReceiverMac — writes one mac into receiver.txt for LocalBlaster auto-start. calls: File.writeText.
     fun writeReceiverMac(mac: String) {
         try {
             java.io.File(RECEIVER_MAC_PATH).parentFile?.mkdirs()
@@ -409,9 +393,7 @@ object HotspotManager {
 
     
 
-    // function:getHotspotBand — returns hotspot band int (2=2.4GHz, 5=5GHz)
-    // based on current WiFi state. connected 2.4GHz → 2, else → 5.
-    // calls: WifiManager.getConnectionInfo, WifiInfo.getFrequency.
+    // function:getHotspotBand — returns band 2 or 5 from current WiFi frequency. calls: WifiManager.getConnectionInfo, WifiInfo.getFrequency.
     private fun getHotspotBand(ctx: Context): Int {
         return try {
             val wm = ctx.getSystemService(android.net.wifi.WifiManager::class.java)
@@ -460,8 +442,7 @@ object HotspotManager {
         startHot()
     }
 
-    // function:stopHotspot — stops hotspot via root shell.
-    // calls: Shell.cmd.
+    // function:stopHotspot — stops hotspot via root shell. calls: Shell.cmd.
     fun stopHotspot() {
         Thread {
             Shell.cmd("cmd wifi stop-softap", "cmd tether stop wifi").exec()
@@ -469,8 +450,7 @@ object HotspotManager {
         }.start()
     }
 
-    // function:conditional — turns hotspot on, waits 60s for a device. returns "connected"
-    // if device appears, "failed" if nobody connects in time. calls: toggle, getConnected.
+    // function:conditional — hotspot on, waits 60s, returns "connected" or "failed". calls: toggle, isHotspotOn.
     fun conditional(ctx: Context): String {
         if (!isHotspotOn(ctx)) {
             toggle(ctx) // turn hotspot ON 📡
@@ -489,8 +469,7 @@ object HotspotManager {
         return "failed"
     }
 
-    // function:toggle — flips hotspot on/off, no config change. if on -> stops it, if off ->
-    // starts it with whatever config is already saved. returns final state. calls: Shell.cmd.
+    // function:toggle — flips hotspot on/off with saved config, returns final state. calls: Shell.cmd, startHot.
     fun toggle(ctx: Context): Boolean {
         val isOn = isHotspotOn(ctx)
         if (isOn) {
@@ -502,9 +481,7 @@ object HotspotManager {
         return !isOn
     }
 
-    // function:randomize — stops hotspot, generates a random SSID + derives password from
-    // masterPasswordHash+ssid+salt, applies via SoftApConfiguration, then starts hotspot.
-    // calls: Shell.cmd.
+    // function:randomize — new random SSID + derived password, applies config, restarts hotspot. calls: Shell.cmd, getHotspotBand, startHot.
     fun randomize(masterPasswordHash: String) {
         val ctx = EngineBrain.appContext ?: throw Exception("no app context")
         val band = getHotspotBand(ctx)

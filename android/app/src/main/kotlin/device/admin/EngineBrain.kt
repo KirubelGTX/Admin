@@ -214,9 +214,7 @@ object EngineBrain {
 
     // function:pushWddDevices — pushes adb device list to Dart via logUpdateChannel. calls: logUpdateChannel.invokeMethod.
     fun pushWddDevices(serials: List<String>) {
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
-            logUpdateChannel?.invoke("wddDevices", serials)
-        }
+        LogStore.push("wdd:" + serials.joinToString(","))
     }
 
 

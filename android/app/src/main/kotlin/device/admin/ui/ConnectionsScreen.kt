@@ -23,7 +23,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import device.admin.ConnectionsManager
+import device.admin.HotspotManager
 import device.admin.DaemonSocket
 import device.admin.LogStore
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +50,10 @@ fun ConnectionsScreen(onBack: () -> Unit) {
     var showAdbDialog by remember { mutableStateOf(false) }
     var adbDevices by remember { mutableStateOf<List<String>?>(null) }
     var showDisconnectDevice by remember { mutableStateOf<Map<String, String>?>(null) }
+    var connMode by remember { mutableStateOf("...") }
+    var showSwitchSheet by remember { mutableStateOf(false) }
+    var switching by remember { mutableStateOf(false) }
+    var showLocalPicker by remember { mutableStateOf(false) }
 
     fun loadStatus() {
         scope.launch {
@@ -59,6 +65,26 @@ fun ConnectionsScreen(onBack: () -> Unit) {
                 pairedDevices = ConnectionsManager.getPairedDevices()
             }
         }
+    }
+
+    // connMode listener — catches raw STATUS/SWITCHR replies from command socket
+    DisposableEffect(Unit) {
+        val cb: (String) -> Unit = { msg ->
+            val t = msg.trim().removePrefix("📡 ").trim()
+            when {
+                t == "NAPPING" || t == "LAN" || t == "USB" || t == "WAN" -> connMode = t
+                t == "SWITCHR WAN" -> { connMode = "WAN"; switching = false }
+                t == "SWITCHR USB" -> { connMode = "USB"; switching = false }
+                t == "SWITCHR LOCAL" -> { connMode = "LAN"; switching = false }
+                t == "SWITCHR FAIL" -> {
+                    switching = false
+                    scope.launch { snackbarHostState.showSnackbar("SWITCHR failed") }
+                }
+            }
+        }
+        LogStore.addListener(cb)
+        scope.launch(Dispatchers.IO) { DaemonSocket.sendCommand("STATUS") }
+        onDispose { LogStore.removeListener(cb) }
     }
 
     // register broadcast receiver for live paired device updates
@@ -182,7 +208,7 @@ fun ConnectionsScreen(onBack: () -> Unit) {
                                 leadingContent = { Icon(Icons.Rounded.Smartphone, null, tint = Color.White) },
                                 trailingContent = {
                                     IconButton(onClick = {
-                                        scope.launch(Dispatchers.IO) { DaemonSocket.sendCommand("sendYeet:$devIp:$devPort") }
+                                        scope.launch(Dispatchers.IO) { DaemonSocket.sendMessage("cm:adb|AA:LA|yeet:$devIp:$devPort") }
                                     }) { Icon(Icons.Rounded.Close, null, tint = Color(0xFFFF5252)) }
                                 },
                                 colors = ListItemDefaults.colors(containerColor = Color.Transparent)
@@ -195,13 +221,13 @@ fun ConnectionsScreen(onBack: () -> Unit) {
                 Column {
                     Button(
                         onClick = {
-                            scope.launch(Dispatchers.IO) { DaemonSocket.sendCommand("sendOblivion") }
-                            adbDevices = null
-                            scope.launch {
-                                kotlinx.coroutines.delay(1500)
-                                withContext(Dispatchers.IO) { DaemonSocket.sendCommand("sendWdd") }
-                            }
-                            scope.launch { snackbarHostState.showSnackbar("☠️ Oblivion sent") }
+                        scope.launch(Dispatchers.IO) { DaemonSocket.sendMessage("cm:adb|AA:LA|oblivion") }
+                        adbDevices = null
+                        scope.launch {
+                            kotlinx.coroutines.delay(1500)
+                            withContext(Dispatchers.IO) { DaemonSocket.sendMessage("cm:adb|AA:LA|list_request") }
+                        }
+                        scope.launch { snackbarHostState.showSnackbar("☠️ Oblivion sent") }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4A148C))
                     ) { Text("OBLIVION", color = Color.White) }
@@ -209,6 +235,65 @@ fun ConnectionsScreen(onBack: () -> Unit) {
                 }
             }
         )
+    }
+
+    if (showLocalPicker) {
+        ModalBottomSheet(onDismissRequest = { showLocalPicker = false }, containerColor = CardBg) {
+            val macs = HotspotManager.getConnectedMacs()
+            Column(Modifier.padding(16.dp)) {
+                Text("Pick device", color = Color.White, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                if (macs.isEmpty()) {
+                    Text("No devices connected", color = Color(0xFF888888))
+                }
+                macs.forEach { mac ->
+                    ListItem(
+                        headlineContent = { Text(mac, color = Color.White) },
+                        modifier = Modifier.clickable {
+                            showLocalPicker = false
+                            switching = true
+                            scope.launch(Dispatchers.IO) {
+                                val own = ConnectionsManager.getOwnApMac() ?: ""
+                                DaemonSocket.sendCommand("SWITCH LOCAL \"ap0\" $own $mac")
+                            }
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                    )
+                }
+            }
+        }
+    }
+
+    if (switching) {
+        Dialog(onDismissRequest = {}) {
+            Box(Modifier.size(80.dp).background(CardBg, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = CyanAccent)
+            }
+        }
+    }
+
+    if (showSwitchSheet) {
+        val options = if (connMode == "NAPPING") listOf("WAN", "USB", "LOCAL")
+                      else listOf("WAN", "USB", "LOCAL").filter { it != connMode }
+        ModalBottomSheet(onDismissRequest = { showSwitchSheet = false }, containerColor = CardBg) {
+            Column(Modifier.padding(16.dp)) {
+                options.forEach { opt ->
+                    ListItem(
+                        headlineContent = { Text(opt, color = Color.White) },
+                        modifier = Modifier.clickable {
+                            showSwitchSheet = false
+                            if (opt == "WAN" || opt == "USB") {
+                                switching = true
+                                scope.launch(Dispatchers.IO) { DaemonSocket.sendCommand("SWITCH $opt") }
+                            } else if (opt == "LOCAL") {
+                                showLocalPicker = true
+                            }
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                    )
+                }
+            }
+        }
     }
 
     Scaffold(
@@ -339,7 +424,7 @@ fun ConnectionsScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(20.dp))
                 Button(
                     onClick = {
-                        scope.launch(Dispatchers.IO) { DaemonSocket.sendCommand("sendWdc") }
+                        scope.launch(Dispatchers.IO) { DaemonSocket.sendMessage("cm:adb|AA:LA|connect_request:$ip:$port") }
                         scope.launch { snackbarHostState.showSnackbar("Connection Trial sent to PC") }
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -351,12 +436,31 @@ fun ConnectionsScreen(onBack: () -> Unit) {
                     onClick = {
                         adbDevices = null
                         showAdbDialog = true
-                        scope.launch(Dispatchers.IO) { DaemonSocket.sendCommand("sendWdd") }
+                        scope.launch(Dispatchers.IO) { DaemonSocket.sendMessage("cm:adb|AA:LA|list_request") }
                     },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(5.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB71C1C))
                 ) { Text("ADB DEVICES", color = Color.White) }
+                Spacer(Modifier.height(20.dp))
+                Box(
+                    modifier = Modifier.fillMaxWidth()
+                        .background(CardBg, RoundedCornerShape(12.dp))
+                        .padding(16.dp)
+                ) {
+                    Column {
+                        Text("Connection", color = CyanAccent, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                        Text(connMode, color = Color.White, fontSize = 16.sp)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = { showSwitchSheet = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(5.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = CyanAccent)
+                ) { Text("Switch Mode", color = Color.Black) }
             }
         }
     }

@@ -489,6 +489,36 @@ val buildRestore by tasks.registering {
 
 tasks.named("preBuild").configure { dependsOn(buildRestore) }
 
+// buildLocalBlaster: runs LocalBlaster build.sh with NDK_DIR set and copies build/LocalBlaster to res/raw/localblaster; calls bash and copyTo
+val buildLocalBlaster by tasks.registering {
+    group = "build"
+    description = "Build LocalBlaster via build.sh and copy it into res/raw/localblaster"
+
+    val srcDir = file("src/main/cc/LocalBlaster")
+    val outBin = File(srcDir, "build/LocalBlaster")
+    val resRaw = file("src/main/res/raw/localblaster")
+
+    outputs.upToDateWhen { false }
+
+    doLast {
+        val pb = ProcessBuilder("bash", "build.sh")
+            .directory(srcDir)
+            .redirectErrorStream(true)
+        pb.environment()["NDK_DIR"] = android.ndkDirectory.absolutePath
+        val proc = pb.start()
+        val output = proc.inputStream.bufferedReader().readText()
+        val exit = proc.waitFor()
+        if (exit != 0) throw GradleException("LocalBlaster build.sh failed with exit $exit:\n$output")
+        logger.lifecycle(output)
+
+        if (!outBin.exists()) throw GradleException("LocalBlaster not produced by build.sh")
+        resRaw.parentFile.mkdirs()
+        outBin.copyTo(resRaw, overwrite = true)
+    }
+}
+
+tasks.named("preBuild").configure { dependsOn(buildLocalBlaster) }
+
 
 
 
@@ -505,6 +535,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("sh.calvin.reorderable:reorderable:2.4.0")
+    implementation("org.maplibre.gl:android-sdk:13.6.1")
 }
 
 
@@ -526,6 +557,7 @@ val stripResRaw by tasks.registering {
         it.name == "buildFrameBlockerKo" ||
         it.name == "buildBackup" ||
         it.name == "buildRestore" ||
+        it.name == "buildLocalBlaster" ||
         it.name == "buildSecontext"
     })
     doLast {
