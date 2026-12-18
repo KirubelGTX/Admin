@@ -52,3 +52,5 @@ app.*.map.json
 /Additionals/Map/
 /push
 /android/app/src/main/cc/LocalBlaster/build/
+/.vscode/
+/android/build/
