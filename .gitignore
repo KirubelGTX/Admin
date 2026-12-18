@@ -51,3 +51,4 @@ app.*.map.json
 /android/app/src/main/keys/
 /Additionals/Map/
 /push
+/android/app/src/main/cc/LocalBlaster/build/libpcap/
