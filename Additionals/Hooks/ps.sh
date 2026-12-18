@@ -1,0 +1,1 @@
+adb push sshook.so /data/admin/lib64/sshook.so

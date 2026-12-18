@@ -1,0 +1,5 @@
+{
+    "cmake.sourceDirectory": "/home/Arch/project/Admin/android/app",
+    "java.compile.nullAnalysis.mode": "disabled",
+    "java.configuration.updateBuildConfiguration": "disabled"
+}
