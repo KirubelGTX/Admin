@@ -26,6 +26,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import device.admin.GeoLine
+import device.admin.LocationRem
+import device.admin.LocationRemEntry
+import device.admin.LocationTracker
+import device.admin.ui.MapView.LineDrawScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -245,9 +250,11 @@ fun TopicsScreen(onBack: () -> Unit) {
     var moveMode     by remember { mutableStateOf(false) }
     var currentTopic by remember { mutableStateOf(-1) }
     var descRem by remember { mutableStateOf<ReminderUi?>(null) }
+    var showLineDraw by remember { mutableStateOf(false) }
 
     var topics    by remember { mutableStateOf<List<Topic>>(emptyList()) }
     var reminders by remember { mutableStateOf<List<ReminderUi>>(emptyList()) }
+    var locRems by remember { mutableStateOf<List<LocationRemEntry>>(emptyList()) }
 
     var authStatus  by remember { mutableStateOf("") }
     var showAuthDlg by remember { mutableStateOf(false) }
@@ -269,6 +276,7 @@ fun TopicsScreen(onBack: () -> Unit) {
             topics    = t
             reminders = r
             loading   = false
+            locRems   = withContext(Dispatchers.IO) { LocationRem.getAll() }
         }
     }
 
@@ -287,6 +295,7 @@ fun TopicsScreen(onBack: () -> Unit) {
             }
             reminders = fresh
             reloading = false
+            locRems = withContext(Dispatchers.IO) { LocationRem.getAll() }
             snackbar.showSnackbar("Reloaded ${fresh.size} reminder(s)")
         }
     }
@@ -321,6 +330,7 @@ fun TopicsScreen(onBack: () -> Unit) {
     LaunchedEffect(Unit) { load() }
 
     if (showAuthDlg) AuthDialog(authStatus)
+
 
     descRem?.let { r ->
         Dialog(onDismissRequest = { descRem = null }) {
@@ -831,6 +841,24 @@ fun TopicsScreen(onBack: () -> Unit) {
         }
     }
 
+    if (showLineDraw) {
+        LineDrawScreen(
+            onSave = { line ->
+                scope.launch {
+                    val name = dlg.showNameDialog("Location reminder name", "e.g. Home", existingNames = LocationRem.getAll().map { it.name })
+                    if (name != null) {
+                        withContext(Dispatchers.IO) { LocationRem.add(name, line) }
+                        LocationTracker.reload()
+                        load()
+                        showLineDraw = false
+                    }
+                }
+            },
+            onCancel = { showLineDraw = false }
+        )
+        return
+    }
+
     Scaffold(
         containerColor = DarkBg,
         snackbarHost   = { SnackbarHost(snackbar) }
@@ -889,6 +917,10 @@ fun TopicsScreen(onBack: () -> Unit) {
                                 existingNames = topics.map { it.name })
                             if (name != null) { topics = topics + Topic(name); saveTops() }
                         } else {
+                            val kind = dlg.showActionSheet("New reminder", listOf("Time", "Location"))
+                            if (kind == "Location") {
+                                showLineDraw = true
+                            } else if (kind == "Time") {
                             dlg.showAddReminderDialog(
                                 existingNames = reminders.map { it.name },
                                 onSave = { name, desc, times ->
@@ -910,6 +942,7 @@ fun TopicsScreen(onBack: () -> Unit) {
                                     }
                                 }
                             )
+                            }
                         }
                     }
                 })
@@ -954,6 +987,17 @@ fun TopicsScreen(onBack: () -> Unit) {
                 } else {
                     RemTab(
                         reminders = reminders,
+                        locRems = locRems,
+                        onLongPressLoc = { loc ->
+                            scope.launch {
+                                val sure = dlg.showConfirmDialog("Erase Reminder?", "Delete \"${loc.name}\"?")
+                                if (sure) {
+                                    withContext(Dispatchers.IO) { LocationRem.erase(loc.name) }
+                                    LocationTracker.reload()
+                                    load()
+                                }
+                            }
+                        },
                         onTap = { rem -> descRem = rem },
                         onSwipeSingle = { rem ->
                             scope.launch {
@@ -1199,13 +1243,15 @@ sealed class RemDisplayItem {
 @Composable
 fun RemTab(
     reminders: List<ReminderUi>,
+    locRems: List<LocationRemEntry>,
+    onLongPressLoc: (LocationRemEntry) -> Unit,
     onTap: (ReminderUi) -> Unit,
     onSwipeSingle: (ReminderUi) -> Unit,
     onSwipeGroup: (String) -> Unit,
     onLongPressSingle: (ReminderUi) -> Unit,
     onLongPressGroup: (String) -> Unit
 ) {
-    if (reminders.isEmpty()) {
+    if (reminders.isEmpty() && locRems.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("No reminders yet — tap + to add one", color = Color.White.copy(alpha = 0.54f))
         }; return
@@ -1288,6 +1334,30 @@ fun RemTab(
                 }
             }
             Spacer(Modifier.height(12.dp))
+        }
+        items(locRems, key = { "loc:" + it.name }) { loc ->
+            LocationRemCard(loc, onLongPress = { onLongPressLoc(loc) })
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+// function:LocationRemCard — one location reminder card: pin icon + name, long-press asks to erase. calls: onLongPress.
+@Composable
+fun LocationRemCard(loc: LocationRemEntry, onLongPress: () -> Unit) {
+    Surface(
+        color  = Color(0xFF1A1A1A),
+        shape  = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+            .pointerInput(loc.name) { detectTapGestures(onLongPress = { onLongPress() }) }
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.LocationOn, null, tint = CyanAccent.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(loc.name, color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Location", color = Color.White.copy(alpha = 0.54f), fontSize = 12.sp)
+            }
         }
     }
 }

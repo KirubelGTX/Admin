@@ -19,6 +19,6 @@ fun followMe(context: Context, map: MapLibreMap) {
         )
     }
     lc.isLocationComponentEnabled = true
-    lc.cameraMode = CameraMode.TRACKING_COMPASS
+    lc.setCameraMode(CameraMode.TRACKING_COMPASS, 1500L, 17.0, null, null, null)
     lc.renderMode = RenderMode.COMPASS
 }

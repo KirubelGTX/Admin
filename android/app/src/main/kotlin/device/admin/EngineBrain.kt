@@ -162,6 +162,11 @@ object EngineBrain {
             } catch (e: Throwable) {
                 android.util.Log.e(TAG, "Reminders init failed", e)
             }
+            try {
+                LocationTracker.init(ctx)
+            } catch (e: Throwable) {
+                android.util.Log.e(TAG, "LocationTracker init failed", e)
+            }
         }
 
         // wire APKManager so the Apps/Process page has data + live updates 📱
