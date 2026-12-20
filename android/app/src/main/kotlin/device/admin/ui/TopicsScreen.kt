@@ -31,6 +31,7 @@ import device.admin.LocationRem
 import device.admin.LocationRemEntry
 import device.admin.LocationTracker
 import device.admin.ui.MapView.LineDrawScreen
+import device.admin.ui.MapView.LocationNameDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -251,6 +252,7 @@ fun TopicsScreen(onBack: () -> Unit) {
     var currentTopic by remember { mutableStateOf(-1) }
     var descRem by remember { mutableStateOf<ReminderUi?>(null) }
     var showLineDraw by remember { mutableStateOf(false) }
+    var pendingLines by remember { mutableStateOf<List<GeoLine>?>(null) }
 
     var topics    by remember { mutableStateOf<List<Topic>>(emptyList()) }
     var reminders by remember { mutableStateOf<List<ReminderUi>>(emptyList()) }
@@ -843,19 +845,24 @@ fun TopicsScreen(onBack: () -> Unit) {
 
     if (showLineDraw) {
         LineDrawScreen(
-            onSave = { line ->
-                scope.launch {
-                    val name = dlg.showNameDialog("Location reminder name", "e.g. Home", existingNames = LocationRem.getAll().map { it.name })
-                    if (name != null) {
-                        withContext(Dispatchers.IO) { LocationRem.add(name, line) }
-                        LocationTracker.reload()
-                        load()
-                        showLineDraw = false
-                    }
-                }
-            },
+            onSave = { lines -> pendingLines = lines },
             onCancel = { showLineDraw = false }
         )
+        pendingLines?.let { lines ->
+            LocationNameDialog(
+                existing = locRems.map { it.name },
+                onOk = { name, desc ->
+                    scope.launch {
+                        withContext(Dispatchers.IO) { LocationRem.add(name, lines, desc) }
+                        LocationTracker.reload()
+                        load()
+                        pendingLines = null
+                        showLineDraw = false
+                    }
+                },
+                onCancel = { pendingLines = null }
+            )
+        }
         return
     }
 

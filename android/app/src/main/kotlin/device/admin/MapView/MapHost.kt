@@ -39,25 +39,28 @@ private fun buildMapView(context: Context): MapView {
     return view
 }
 
-// function:drawGlow — removes old glow, then adds soft glow lines on both sides of the line. calls: map.getStyle, GeoJsonSource, glowSide.
-private fun drawGlow(map: MapLibreMap, p: List<LatLng>, side: Int) {
+// function:drawGlow — removes old glow, then adds soft glow lines on both sides of every drawn line (one pair per 2 dots). calls: map.getStyle, GeoJsonSource, glowSide.
+private fun drawGlow(map: MapLibreMap, p: List<LatLng>, sides: List<Int>) {
     map.getStyle { style ->
-        listOf("glowL0", "glowL1", "glowL2", "glowR0", "glowR1", "glowR2").forEach { style.removeLayer(it) }
-        style.removeSource("glowSrc")
-        if (p.size != 2) return@getStyle
-        style.addSource(GeoJsonSource("glowSrc", LineString.fromLngLats(listOf(Point.fromLngLat(p[0].longitude, p[0].latitude), Point.fromLngLat(p[1].longitude, p[1].latitude)))))
-        glowSide(style, "glowL", -1f, 0xFF00E5FF.toInt(), side)
-        glowSide(style, "glowR", 1f, 0xFFFF2DAA.toInt(), side)
+        style.layers.filter { it.id.startsWith("glow") }.forEach { style.removeLayer(it.id) }
+        style.sources.filter { it.id.startsWith("glowSrc") }.forEach { style.removeSource(it.id) }
+        for (k in 0 until p.size / 2) {
+            val a = p[k * 2]; val b = p[k * 2 + 1]
+            val src = "glowSrc$k"
+            style.addSource(GeoJsonSource(src, LineString.fromLngLats(listOf(Point.fromLngLat(a.longitude, a.latitude), Point.fromLngLat(b.longitude, b.latitude)))))
+            glowSide(style, "glowL${k}_", src, -1f, 0xFF00E5FF.toInt(), sides.getOrElse(k) { 0 })
+            glowSide(style, "glowR${k}_", src, 1f, 0xFFFF2DAA.toInt(), sides.getOrElse(k) { 0 })
+        }
     }
 }
 
 // function:glowSide — adds the glow layers for one side, 3 fat bright ones if picked, 1 faint one if not. calls: LineLayer, style.addLayer.
-private fun glowSide(style: Style, id: String, dir: Float, color: Int, side: Int) {
+private fun glowSide(style: Style, id: String, src: String, dir: Float, color: Int, side: Int) {
     val picked = side * dir < 0
     val widths = if (picked) listOf(70f, 40f, 18f) else listOf(26f)
     val alphas = if (picked) listOf(0.18f, 0.28f, 0.45f) else listOf(if (side == 0) 0.25f else 0.1f)
     widths.forEachIndexed { i, w ->
-        style.addLayer(LineLayer(id + i, "glowSrc").withProperties(
+        style.addLayer(LineLayer(id + i, src).withProperties(
             PropertyFactory.lineColor(color), PropertyFactory.lineWidth(w), PropertyFactory.lineOffset(dir * w / 2),
             PropertyFactory.lineBlur(w / 2), PropertyFactory.lineOpacity(alphas[i])))
     }
@@ -65,12 +68,12 @@ private fun glowSide(style: Style, id: String, dir: Float, color: Int, side: Int
 
 // function:MapHost — shows the offline map and forwards lifecycle events to it. calls: buildMapView, LifecycleEventObserver.
 @Composable
-fun MapHost(modifier: Modifier = Modifier, followTick: Int, dark: Boolean, points: List<LatLng> = emptyList(), side: Int = 0, onTap: ((LatLng) -> Unit)? = null) {
+fun MapHost(modifier: Modifier = Modifier, followTick: Int, dark: Boolean, points: List<LatLng> = emptyList(), sides: List<Int> = emptyList(), onTap: ((LatLng) -> Unit)? = null) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val lifeOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
     val mapView = remember { buildMapView(context) }
     val pointsState = androidx.compose.runtime.rememberUpdatedState(points)
-    val sideState = androidx.compose.runtime.rememberUpdatedState(side)
+    val sidesState = androidx.compose.runtime.rememberUpdatedState(sides)
     val tapState = androidx.compose.runtime.rememberUpdatedState(onTap)
     LaunchedEffect(dark) {
         mapView.getMapAsync { map ->
@@ -81,7 +84,7 @@ fun MapHost(modifier: Modifier = Modifier, followTick: Int, dark: Boolean, point
         if (followTick > 0) mapView.getMapAsync { map -> followMe(context, map) }
     }
     LaunchedEffect(Unit) {
-        mapView.addOnDidFinishLoadingStyleListener { mapView.getMapAsync { map -> drawGlow(map, pointsState.value, sideState.value) } }
+        mapView.addOnDidFinishLoadingStyleListener { mapView.getMapAsync { map -> drawGlow(map, pointsState.value, sidesState.value) } }
         mapView.getMapAsync { map ->
             map.addOnMapClickListener { ll ->
                 val t = tapState.value
@@ -89,15 +92,14 @@ fun MapHost(modifier: Modifier = Modifier, followTick: Int, dark: Boolean, point
             }
         }
     }
-    LaunchedEffect(points, side) {
+    LaunchedEffect(points, sides) {
         mapView.getMapAsync { map ->
             map.clear()
             val p = pointsState.value
             p.forEach { map.addMarker(MarkerOptions().position(it)) }
-            drawGlow(map, p, sideState.value)
-            if (p.size == 2) {
-                val a = p[0]; val b = p[1]
-                map.addPolyline(PolylineOptions().add(a, b).width(6f).color(0xFF00E5FF.toInt()))
+            drawGlow(map, p, sidesState.value)
+            for (k in 0 until p.size / 2) {
+                map.addPolyline(PolylineOptions().add(p[k * 2], p[k * 2 + 1]).width(6f).color(0xFF00E5FF.toInt()))
             }
         }
     }

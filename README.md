@@ -151,11 +151,12 @@ An in-progress replacement for the existing pcap/`0x9999` hotspot-based transpor
 
 Reminders that fire by place instead of time. On the Topics page, Rem mode, the **+** button asks Time or Location.
 
-- Location: a full-screen map opens, the user taps 2 points to draw one line, both halves get shaded, and the user taps the half they want.
+- Location: a full-screen map opens, the user taps pairs of points (2, 4, 6, 8...) to draw many lines under one name, both halves of each line get shaded, and the user taps the half they want for each line. Save works only when the dot count is even and every line has a side. After Save, a dialog asks for the name and an optional description.
 - `LocationTracker` (started by `EngineBrain`) watches GPS (every 1 s) and the compass.
-- Fires a notification + 3 s vibration when the phone is within 5 m of the line AND the compass faces the picked half (full 180°).
+- Fires a notification + 3 s vibration when the phone is within 5 m of any of the reminder's lines AND the compass faces that line's picked half (full 180°).
+- The notification uses a custom layout (`res/layout/location_notif.xml`): name big and bold, description small and light, description hidden when empty.
 - Cooldown 10 s per reminder. It fires every time, it is never marked done.
-- Saved at `/data/admin/Configurations/Main/locationRems.txt`, one line per reminder: `name|aLat,aLon,bLat,bLon,side`. Long-press a card in the REM list to erase.
+- Saved at `/data/admin/Configurations/Main/locationRems.txt`, one line per reminder: `name|aLat,aLon,bLat,bLon,side;aLat,aLon,bLat,bLon,side;...|description` (lines split by `;`, description optional, old saves without it still load). Long-press a card in the REM list to erase.
 - Map page runs on MapLibre Compose 0.22.0. `CompassHeading` feeds the blue dot. Compass heading = `r[1]-r[2]` east, `r[4]-r[5]` north (top edge + back side summed, no weights). WMM declination correction was tried and removed.
 - Regex: no regex in this feature (file parse uses plain split).
 
@@ -346,6 +347,7 @@ The project should not be considered universally compatible across Android devic
 - USB bulk transport (`Connector.ko`) — functional but throughput-limited (~1.53 MB/s vs. a ~10 MB/s target); OUT-direction optimization hasn't started yet.
 - FBR supervisor (`main.cc`) — `build.sh` is missing its compile line for `main.cc → build/Focus` as of the last update.
 - Per-module `README.txt` files (file list + status, one per native module) are being written incrementally — see `cc/backup/backup/README.txt`, `cc/backup/restore/README.txt`, `cc/secontext/README.txt`, and `kotlin/.../APKManagerScreen/README.txt` for the ones that exist so far.
+- Connections page port — now read with `getprop service.adb.tls.port` (the old `IAdbManager` reflection read returned 0, so the page showed and sent `ip:0`). A failed read logs `getPort FAILED` under tag `ConnectionsManager`. Not yet confirmed on the device.
 - Location reminders — map blue-dot heading lags ~3 s behind the phone (lib's `updateCamera` ease animation restarts every 20 ms). Unfixed. `CompassDbg` log lines still in `Compass.kt`. Standing still on the line while facing the half re-fires every 10 s. GPS provider only (no network fallback), so indoors it may stay silent. Missing location permission is swallowed silently (SecurityException ignored).
 
 **Not yet started / tracked separately:**
@@ -388,7 +390,7 @@ No license information has been established in this project documentation. Refer
 
 ## Appendix: Full File Listing
 
-Every file in the project tree (82 folders, 597 files), one line each, grouped by folder — generated from the source directory dump. Entries without a useful leading file-comment are labeled by file type instead of guessed at.
+Every file in the project tree (83 folders, 598 files), one line each, grouped by folder — generated from the source directory dump. Entries without a useful leading file-comment are labeled by file type instead of guessed at.
 
 <details>
 <summary><strong>Click to expand full file listing</strong></summary>
@@ -964,7 +966,7 @@ Every file in the project tree (82 folders, 597 files), one line each, grouped b
 - **Booster.kt** — Booster.kt — fire-and-forget kernel tuner...
 - **Commands.kt** — Commands.kt — default fire-and-forget command executor for the admin app...
 - **Compass.kt** — Compass.kt — reads the rotation sensor and keeps the latest heading in degrees (0 = north).
-- **Connections.kt** — Connections.kt — logic for the wireless ADB "Connections" page...
+- **Connections.kt** — Connections.kt — logic for the wireless ADB "Connections" page. Port is read with `getprop service.adb.tls.port`...
 - **Daemons.kt** — Daemons.kt — Daemons page backend. Reads /data/admin/daemons/Daemons.list, parses every name="..." field, exposes them to Dart...
 - **Daemonsocket.kt** — DaemonSocket.kt — bridge only. All real unix domain socket connect/send receive logic now lives in native DaemonSocketManager.cc (JNI)...
 - **DeniedUI.kt** — DeniedUI.kt — plain Activity shown when esclator reports HOLD...
@@ -975,8 +977,8 @@ Every file in the project tree (82 folders, 597 files), one line each, grouped b
 - **HotspotManager.kt** — HotspotManager.kt — owns everything hotspot related...
 - **IconManagerBridge.kt** — IconManagerBridge.kt — Kotlin side of IconManager JNI bridge...
 - **LineTouch.kt** — LineTouch.kt — pure math for one drawn line: which half a point is in, touching the line, which half is faced.
-- **LocationRem.kt** — LocationRem.kt — saves and loads location reminders (name + 1 line + picked side) in a text file.
-- **LocationTracker.kt** — LocationTracker.kt — watches GPS + compass, fires notif + 3s vibration on touching a line while facing its half.
+- **LocationRem.kt** — LocationRem.kt — saves and loads location reminders (name + many lines, each with a picked side + optional description) in a text file.
+- **LocationTracker.kt** — LocationTracker.kt — watches GPS + compass, fires notif + 3s vibration when you touch any line of a saved reminder while facing that line's picked half.
 - **LogStore.kt** — LogStore.kt — singleton log store. Holds the message list permanently in Kotlin. EngineBrain calls push() to add logs...
 - **MainActivity.kt** — MainActivity — Compose host for the admin Android app...
 - **MusicTileService.kt** — MusicTileService.kt — Quick Settings tile for the admin app. Shows a "Music" tile in the quick panel with a play icon...
@@ -1025,7 +1027,6 @@ Every file in the project tree (82 folders, 597 files), one line each, grouped b
 - **GpsEngine.kt** — GpsEngine.kt — own MapLibre location engine, asks Android's gps chip first and uses network only when gps is silent.
 - **MapFiles.kt** — MapFiles.kt — checks that the offline map files really exist on the phone.
 - **MapHost.kt** — MapHost.kt — shows the offline map, blue dot, tapped points and shaded halves.
-- **MapLines.kt** — MapLines.kt — draws the tapped points, the line, and the two shaded halves as map layers.
 - **MapLocation.kt** — MapLocation.kt — turns on the blue location dot and makes the camera follow the phone.
 - **MapMode.kt** — MapMode.kt — saves and loads the map dark/light mode as a tiny text file.
 - **MapPaths.kt** — MapPaths.kt — holds the phone path of the offline map style file.
@@ -1075,7 +1076,8 @@ Every file in the project tree (82 folders, 597 files), one line each, grouped b
 
 #### `android/app/src/main/kotlin/device/admin/ui/MapView/`
 
-- **LineDrawScreen.kt** — LineDrawScreen.kt — full-screen map: tap 2 points = 1 line, tap the shaded half you want, Save.
+- **LineDrawScreen.kt** — LineDrawScreen.kt — full-screen map: every 2 tapped points = 1 line, tap the half you want for each line, Save.
+- **LocationNameDialog.kt** — LocationNameDialog.kt — dialog shown when a location reminder is saved: name box + optional description box.
 - **MapScreen.kt** — MapScreen.kt — Map page of the dashboard, shows the offline map full screen.
 
 #### `android/app/src/main/res/`
@@ -1088,6 +1090,10 @@ Every file in the project tree (82 folders, 597 files), one line each, grouped b
 #### `android/app/src/main/res/drawable-v21/`
 
 - **launch_background.xml** — Android resource/manifest XML
+
+#### `android/app/src/main/res/layout/`
+
+- **location_notif.xml** — location_notif.xml — layout of the location reminder notification: name big bold, description under it small light.
 
 #### `android/app/src/main/res/mipmap-hdpi/`
 

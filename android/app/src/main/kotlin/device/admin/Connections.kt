@@ -91,14 +91,12 @@ object ConnectionsManager {
         return null
     }
 
-    // function:getPort — calls IAdbManager.getAdbWirelessPort() via reflection.
-    // returns port number or 0 on failure. calls: getAdbManager.
+    // function:getPort — reads service.adb.tls.port with getprop, returns the port or 0 if empty. calls: Shell.cmd.
     fun getPort(): Int {
         return try {
-            val mgr = getAdbManager() ?: return 0
-            val method = mgr.javaClass.getMethod("getAdbWirelessPort")
-            method.invoke(mgr) as Int
+            device.admin.Shell.cmd("getprop service.adb.tls.port").exec().out.firstOrNull()?.trim()?.toIntOrNull() ?: 0
         } catch (e: Exception) {
+            android.util.Log.e("ConnectionsManager", "getPort FAILED: ${e.message}")
             0
         }
     }

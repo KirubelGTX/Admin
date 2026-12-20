@@ -1,5 +1,5 @@
-// LineDrawScreen.kt — full-screen map: tap 2 points = 1 line, both halves get shaded, tap the half you want.
-// Shows hint, Undo, Cancel, Save. Save hands the line + picked half to the caller.
+// LineDrawScreen.kt — full-screen map: every 2 tapped points = 1 line, both halves get shaded, tap the half you want for each line.
+// Shows hint, Undo, Cancel, Save. Save needs an even dot count and a side on every line, then hands all lines to the caller.
 // Calls MapHost, LineTouch.
 package device.admin.ui.MapView
 
@@ -33,25 +33,31 @@ import device.admin.MapView.MapHost
 import device.admin.MapView.MapMode
 import org.maplibre.android.geometry.LatLng
 
-// function:LineDrawScreen — map page: tap 2 points, tap a shaded half, Save returns the GeoLine. calls: MapHost, LineTouch.sideOf.
+// function:LineDrawScreen — map page: tap point pairs, pick a half per line, Save returns the list of GeoLines. calls: MapHost, LineTouch.sideOf.
 @Composable
-fun LineDrawScreen(onSave: (GeoLine) -> Unit, onCancel: () -> Unit) {
-    var side by remember { mutableIntStateOf(0) }
+fun LineDrawScreen(onSave: (List<GeoLine>) -> Unit, onCancel: () -> Unit) {
+    val sides = remember { mutableStateListOf<Int>() }
     var followTick by remember { mutableIntStateOf(0) }
     val dark = remember { MapMode.loadDark() }
     val points = remember { mutableStateListOf<LatLng>() }
     val hint = when {
-        points.size < 2 -> "Tap 2 points to draw the line"
-        side == 0 -> "Tap the shaded side you want"
-        else -> "Ready, press Save"
+        points.isEmpty() -> "Tap 2 points to draw a line"
+        points.size % 2 == 1 -> "Tap the 2nd point of this line"
+        sides.last() == 0 -> "Tap the shaded side you want"
+        else -> "Tap 2 more points for another line, or Save"
     }
     Box(Modifier.fillMaxSize()) {
         MapHost(
             modifier = Modifier.fillMaxSize(), followTick = followTick, dark = dark,
-            points = points.toList(), side = side,
+            points = points.toList(), sides = sides.toList(),
             onTap = { ll ->
-                if (points.size < 2) points.add(ll)
-                else side = LineTouch.sideOf(points[0].latitude, points[0].longitude, points[1].latitude, points[1].longitude, ll.latitude, ll.longitude)
+                val n = points.size
+                if (n % 2 == 1) { points.add(ll); sides.add(0) }
+                else if (n > 0 && sides.last() == 0) {
+                    val a = points[n - 2]; val b = points[n - 1]
+                    sides[sides.size - 1] = LineTouch.sideOf(a.latitude, a.longitude, b.latitude, b.longitude, ll.latitude, ll.longitude)
+                }
+                else points.add(ll)
             }
         )
         Surface(
@@ -63,10 +69,16 @@ fun LineDrawScreen(onSave: (GeoLine) -> Unit, onCancel: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Button(onClick = onCancel) { Text("Cancel") }
-            Button(onClick = { if (side != 0) side = 0 else if (points.isNotEmpty()) points.removeAt(points.size - 1) }) { Text("Undo") }
+            Button(onClick = {
+                if (sides.isNotEmpty() && sides.last() != 0) sides[sides.size - 1] = 0
+                else if (points.isNotEmpty()) {
+                    if (points.size % 2 == 0) sides.removeAt(sides.size - 1)
+                    points.removeAt(points.size - 1)
+                }
+            }) { Text("Undo") }
             Button(
-                enabled = points.size == 2 && side != 0,
-                onClick = { onSave(GeoLine(points[0].latitude, points[0].longitude, points[1].latitude, points[1].longitude, side)) }
+                enabled = points.isNotEmpty() && points.size % 2 == 0 && sides.all { it != 0 },
+                onClick = { onSave(List(points.size / 2) { k -> GeoLine(points[k * 2].latitude, points[k * 2].longitude, points[k * 2 + 1].latitude, points[k * 2 + 1].longitude, sides[k]) }) }
             ) { Text("Save") }
         }
         FloatingActionButton(
