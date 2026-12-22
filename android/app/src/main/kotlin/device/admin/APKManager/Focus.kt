@@ -29,6 +29,9 @@ object Focus {
     // holdFile — disk path where HOLD pids are saved, one "<pkg> <pid>" line per pid 💾
     private val holdFile = File("/data/admin/autokill/hold.list")
 
+    // focusLock — guards onFocusChanged so FBR socket and the backup poller never race 🔒
+    private val focusLock = Any()
+
     // function:writeHoldFile — appends one "<pkg> <pid>" line per pid. calls: File.appendText, LogStore.push.
     private fun writeHoldFile(packageName: String, pids: List<Int>) {
         holdFile.parentFile?.mkdirs()
@@ -63,29 +66,56 @@ object Focus {
         writeHoldFile(pkg, pids)
     }
 
-    // function:onFocusChanged — writes ring, spawns newFocus + blurFocus threads. calls: handleNewFocus, handleBlurFocus.
+    // function:onFocusChanged — locked, writes ring, spawns newFocus + blurFocus threads. calls: handleNewFocus, handleBlurFocus.
     fun onFocusChanged(newPkg: String) {
-        val ctx = APKManager.appContext ?: return
+        synchronized(focusLock) {
+            val ctx = APKManager.appContext ?: return
 
-        val next = (focusRingHeader + 1) % 3
-        focusRing[next] = newPkg
-        focusRingHeader = next
-        focused = newPkg
+            if (newPkg == focused) return
 
-        val newCtx = ctx
-        Thread {
-            try { handleNewFocus(newCtx, newPkg) }
-            catch (e: Throwable) { LogStore.push("💀 APKManager newFocus($newPkg) failed: ${e.message}") }
-        }.start()
+            val next = (focusRingHeader + 1) % 3
+            focusRing[next] = newPkg
+            focusRingHeader = next
+            focused = newPkg
 
-        val prevIdx = (next + 3 - 1) % 3
-        val prevPkg = focusRing[prevIdx]
-        if (prevPkg != null && prevPkg != newPkg) {
+            val newCtx = ctx
             Thread {
-                try { handleBlurFocus(newCtx, prevPkg) }
-                catch (e: Throwable) { LogStore.push("💀 APKManager blurFocus($prevPkg) failed: ${e.message}") }
+                try { handleNewFocus(newCtx, newPkg) }
+                catch (e: Throwable) { LogStore.push("💀 APKManager newFocus($newPkg) failed: ${e.message}") }
             }.start()
+
+            val prevIdx = (next + 3 - 1) % 3
+            val prevPkg = focusRing[prevIdx]
+            if (prevPkg != null && prevPkg != newPkg) {
+                Thread {
+                    try { handleBlurFocus(newCtx, prevPkg) }
+                    catch (e: Throwable) { LogStore.push("💀 APKManager blurFocus($prevPkg) failed: ${e.message}") }
+                }.start()
+            }
         }
+    }
+
+    // function:pollCurrentFocusPkg — runs dumpsys mCurrentFocus piped through sed, returns pkg name only or null if empty. calls: Shell.cmd.
+    private fun pollCurrentFocusPkg(): String? {
+        val r = Shell.cmd("dumpsys window | grep mCurrentFocus | sed -E 's#.*u[0-9]+ ([^/]+)/.*#\\1#'").exec()
+        val pkg = r.out.joinToString(" ").trim()
+        if (pkg.isEmpty() || pkg.contains("}")) return null
+        return pkg
+    }
+
+    // function:startBackupPoller — daemon thread, every 5s checks focus via dumpsys, feeds onFocusChanged. calls: pollCurrentFocusPkg, onFocusChanged.
+    fun startBackupPoller() {
+        Thread {
+            while (true) {
+                try {
+                    val pkg = pollCurrentFocusPkg()
+                    if (pkg != null) onFocusChanged(pkg)
+                } catch (e: Throwable) {
+                    LogStore.push("💀 Focus backup poller failed: ${e.message}")
+                }
+                Thread.sleep(5000)
+            }
+        }.apply { isDaemon = true }.start()
     }
 
     // function:handleNewFocus — thread A: volume, protect, list actions, frees deps, blasts to PC. calls: AppVolume.apply, protectPidsFor, Scanner.getRunningProcesses, Redlist.unblockUid, Dependencies.get, blastFocusToPC, AutoKill.fireIfSet.
@@ -138,8 +168,10 @@ object Focus {
         AutoKill.fireIfSet(ctx, newPkg)
     }
 
-    // function:handleBlurFocus — thread B: list actions on oldPkg, re-restricts deps. calls: Redlist.applyRule, Scanner.getRunningProcesses, Shell.cmd, Dependencies.get, LogStore.push.
+    // function:handleBlurFocus — thread B: pauses autokill, list actions on oldPkg, re-restricts deps. calls: AutoKill.pauseIfActive, Redlist.applyRule, Scanner.getRunningProcesses, Shell.cmd, Dependencies.get, LogStore.push.
     private fun handleBlurFocus(ctx: Context, oldPkg: String) {
+        AutoKill.pauseIfActive(ctx, oldPkg)
+
         if (heldPackage == oldPkg) {
             val r = Shell.cmd("pidof $oldPkg").exec()
             val currentPids = r.out.joinToString(" ").trim().split(" ")

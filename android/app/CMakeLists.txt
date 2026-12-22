@@ -153,17 +153,6 @@ add_custom_command( TARGET protect POST_BUILD
         ${CMAKE_SOURCE_DIR}/src/main/res/raw/protect
 )
 
-# autokilld — standalone static executable, same pattern as protect.
-# one-shot: argv pkg+seconds, waits, hard-kills the app if still alive.
-add_executable( autokilld
-    src/main/cc/autokilld.cc )
-target_link_options( autokilld PRIVATE -static )
-add_custom_command( TARGET autokilld POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy
-        $<TARGET_FILE:autokilld>
-        ${CMAKE_SOURCE_DIR}/src/main/res/raw/autokilld
-)
-
 # TouchServer — standalone static executable, same pattern as FileManager.
 # grabs touch+volume/power input, forwards to uinput ghosts, logs to socket.
 # gets copied into res/raw after build so it ships inside the APK.
@@ -443,8 +432,14 @@ add_custom_command( TARGET Encoder POST_BUILD
         ${CMAKE_SOURCE_DIR}/src/main/res/raw/encoder
 )
 
-
-
-
-
-
+# AutoKillHelper — JNI shared library. Multi-counter auto-kill timer:
+# one mutex-guarded ticker thread, pause/resume/cancel per pkg via JNI.
+# Called from AutoKillHelperBridge.kt. Staged to /data/admin/lib64/AutoKillHelper.so.
+add_library( AutoKillHelper SHARED
+    src/main/cc/AutoKillHelper.cc )
+target_link_libraries( AutoKillHelper ${log-lib} )
+add_custom_command( TARGET AutoKillHelper POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy
+        $<TARGET_FILE:AutoKillHelper>
+        ${CMAKE_SOURCE_DIR}/src/main/res/raw/autokillhelper.so
+)

@@ -94,7 +94,7 @@ static const Entry kTable[] = {
     { "res/raw/tailscaled",       "/data/admin/daemons/tailscaled",       0755, 0, 0 },
     { "res/raw/tailscale",        "/data/admin/daemons/tailscale",        0755, 0, 0 },
     { "res/raw/netcon_setup.sh",  "/data/admin/NetCon/setup.sh",          0755, 0, 0 },
-    { "res/raw/autokilld",        "/data/admin/daemons/autokilld",        0755, 0, 0 },
+    { "res/raw/autokillhelper.so", "/data/admin/lib64/AutoKillHelper.so",  0777, 0, 0 },
     { "res/raw/libalarmsocket.so",        "/data/admin/lib64/libalarmsocket.so",        0755, 0, 0 },
     { "res/raw/libauthenticator.so",      "/data/admin/lib64/libauthenticator.so",      0755, 0, 0 },
     { "res/raw/libavalancheengine.so",    "/data/admin/lib64/libavalancheengine.so",    0755, 0, 0 },

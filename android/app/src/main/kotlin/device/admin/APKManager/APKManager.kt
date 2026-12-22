@@ -20,7 +20,7 @@ object APKManager {
         return try { ctx.packageManager.getApplicationInfo(packageName, 0).uid == 1000 } catch (e: Throwable) { false }
     }
 
-    // function:init — loads all lists and fills the apps cache. calls: every load(), Redlist.enforceAll, Scanner.getInstalledApps.
+    // function:init — loads all lists and fills the apps cache. calls: every load(), Redlist.enforceAll, Scanner.getInstalledApps, Focus.startBackupPoller.
     fun init(ctx: Context) {
         appContext = ctx
         Blacklist.load()
@@ -39,5 +39,7 @@ object APKManager {
             Scanner.cachedApps = Scanner.getInstalledApps(ctx)
             LogStore.push("APKManager: initial apps cache filled (${Scanner.cachedApps.size} apps)")
         }.start()
+
+        Focus.startBackupPoller()
     }
 }
