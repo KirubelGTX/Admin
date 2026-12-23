@@ -12,6 +12,8 @@
 
 // g_jvm — saved JavaVM so the ticker thread can attach and call back into Kotlin.
 static JavaVM* g_jvm = nullptr;
+// g_bridge — global ref to AutoKillHelperBridge, grabbed in JNI_OnLoad for the ticker thread.
+static jclass g_bridge = nullptr;
 
 // Counter — one package's countdown state, guarded by g_mutex.
 struct Counter {
@@ -27,35 +29,31 @@ static std::map<std::string, Counter> g_counters;
 // g_tickerStarted — true once the ticker thread has been launched.
 static bool g_tickerStarted = false;
 
-// function:callKillPkg — attaches to JVM, calls Kotlin's killPkg(pkg) (runs "am force-stop" then "killall -9"). calls: AttachCurrentThread, FindClass, CallStaticVoidMethod.
+// function:callKillPkg — attaches to JVM, calls Kotlin's killPkg(pkg) (runs "am force-stop" then "killall -9"). calls: AttachCurrentThread, GetStaticMethodID, CallStaticVoidMethod.
 static void callKillPkg(const std::string& pkg) {
     JNIEnv* env = nullptr;
     if (!g_jvm || g_jvm->AttachCurrentThread(&env, nullptr) != 0) return;
-    jclass cls = env->FindClass("device/admin/AutoKillHelperBridge");
-    if (cls) {
-        jmethodID m = env->GetStaticMethodID(cls, "killPkg", "(Ljava/lang/String;)V");
+    if (g_bridge) {
+        jmethodID m = env->GetStaticMethodID(g_bridge, "killPkg", "(Ljava/lang/String;)V");
         if (m) {
             jstring jpkg = env->NewStringUTF(pkg.c_str());
-            env->CallStaticVoidMethod(cls, m, jpkg);
+            env->CallStaticVoidMethod(g_bridge, m, jpkg);
             env->DeleteLocalRef(jpkg);
         }
-        env->DeleteLocalRef(cls);
     }
 }
 
-// function:callOnKilled — attaches ticker thread to JVM, calls AutoKillHelperBridge.onKilled(pkg). calls: AttachCurrentThread, FindClass, CallStaticVoidMethod.
+// function:callOnKilled — attaches ticker thread to JVM, calls AutoKillHelperBridge.onKilled(pkg). calls: AttachCurrentThread, GetStaticMethodID, CallStaticVoidMethod.
 static void callOnKilled(const std::string& pkg) {
     JNIEnv* env = nullptr;
     if (g_jvm->AttachCurrentThread(&env, nullptr) != 0) return;
-    jclass cls = env->FindClass("device/admin/AutoKillHelperBridge");
-    if (cls) {
-        jmethodID m = env->GetStaticMethodID(cls, "onKilled", "(Ljava/lang/String;)V");
+    if (g_bridge) {
+        jmethodID m = env->GetStaticMethodID(g_bridge, "onKilled", "(Ljava/lang/String;)V");
         if (m) {
             jstring jpkg = env->NewStringUTF(pkg.c_str());
-            env->CallStaticVoidMethod(cls, m, jpkg);
+            env->CallStaticVoidMethod(g_bridge, m, jpkg);
             env->DeleteLocalRef(jpkg);
         }
-        env->DeleteLocalRef(cls);
     }
 }
 
@@ -95,9 +93,15 @@ static void ensureTicker() {
 
 extern "C" {
 
-// function:JNI_OnLoad — saves the JavaVM pointer for later AttachCurrentThread calls. calls: nothing.
+// function:JNI_OnLoad — saves the JavaVM + a global ref to the bridge class. calls: GetEnv, FindClass, NewGlobalRef, DeleteLocalRef.
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     g_jvm = vm;
+    JNIEnv* env = nullptr;
+    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+    jclass local = env->FindClass("device/admin/AutoKillHelperBridge");
+    if (!local) return JNI_ERR;
+    g_bridge = static_cast<jclass>(env->NewGlobalRef(local));
+    env->DeleteLocalRef(local);
     return JNI_VERSION_1_6;
 }
 
