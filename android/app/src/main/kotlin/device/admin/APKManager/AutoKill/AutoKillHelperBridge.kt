@@ -76,11 +76,15 @@ object AutoKillHelperBridge {
         }
     }
 
-    // function:killPkg — called FROM native side (JNI). runs "am force-stop pkg" then "killall -9 pkg", no pid lookup. calls: Shell.cmd.
+    // function:killPkg — called FROM native side (JNI). runs "am force-stop pkg" then "killall -9 pkg", logs each exact command to LogStore. calls: Shell.cmd, LogStore.push.
     @JvmStatic
     fun killPkg(pkg: String) {
-        Shell.cmd("am force-stop $pkg").exec()
-        Shell.cmd("killall -9 $pkg").exec()
+        val cmd1 = "am force-stop $pkg"
+        val cmd2 = "killall -9 $pkg"
+        Shell.cmd(cmd1).exec()
+        LogStore.push("AutoKillHelperBridge: executed \"$cmd1\"")
+        Shell.cmd(cmd2).exec()
+        LogStore.push("AutoKillHelperBridge: executed \"$cmd2\"")
         android.util.Log.d("AutoKillHelperBridge", "killPkg: $pkg")
     }
 }
