@@ -5,6 +5,7 @@
 // All sockets retry every 3s on connect/disconnect. Started from constructor.
 #include <string>
 #include <cstring>
+#include <cstdint>
 #include <thread>
 #include <mutex>
 #include <atomic>
@@ -272,9 +273,14 @@ static void clip_listener_loop() {
                         std::lock_guard<std::mutex> lk(g_syssocWriteMutex);
                         int ss = g_syssocSock.load();
                         if (ss >= 0) {
-                            std::string line = text + "\n";
-                            if (send(ss, line.c_str(), line.size(), MSG_NOSIGNAL) <= 0) {
-                                LOGE("clip_listener_loop: syssoc write failed");
+                            uint32_t len = (uint32_t)text.size();
+                            std::string packet((const char*)&len, sizeof(len));
+                            packet += text;
+                            size_t done = 0;
+                            while (done < packet.size()) {
+                                ssize_t w = send(ss, packet.data() + done, packet.size() - done, MSG_NOSIGNAL);
+                                if (w <= 0) { LOGE("clip_listener_loop: syssoc write failed"); break; }
+                                done += (size_t)w;
                             }
                         } else {
                             LOGE("clip_listener_loop: syssoc not connected, dropping");

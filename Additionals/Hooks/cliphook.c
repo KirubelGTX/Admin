@@ -1,13 +1,14 @@
 // cliphook.c — AdminHook payload for clipboard sync on Android 13.
 // Hooks ClipboardService$ClipboardImpl.setPrimaryClip via ArtMethod overwrite.
 // Broadcasts copied text to all clients on UNIX socket /data/admin/clipboard/syssoc.
-// Receives lines from socket clients and injects them as copies on the phone.
+// Receives [4-byte size][text] from socket clients and injects them as copies on the phone.
 // Supports multiple clients at once; logs errors to error.log.
 // Reuses the mprotect + entry_point overwrite pattern from ah.c.
 #include <fcntl.h>
 #include <unistd.h>
 #include <dlfcn.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <stdarg.h>
 #include <errno.h>
 #include <string.h>
@@ -392,13 +393,23 @@ static void DropClient(int fd) {
     pthread_mutex_unlock(&g_client_mutex);
 }
 
-// function:client_reader_thread — reads newline-delimited lines from one socket client, injects each as a copy. calls: AttachCurrentThread, read, NewStringUTF, CallStaticObjectMethod, CallVoidMethod, log_error.
+// function:ReadAll — reads exactly len bytes from fd, 0 if the socket dies; calls: read.
+static int ReadAll(int fd, void *dst, size_t len) {
+    char *p = (char*)dst;
+    while (len > 0) {
+        ssize_t n = read(fd, p, len);
+        if (n <= 0) return 0;
+        p += n;
+        len -= (size_t)n;
+    }
+    return 1;
+}
+
+// function:client_reader_thread — reads [size][text] packets and injects each as one copy; calls: ReadAll, NewStringUTF, DropClient.
 static void *client_reader_thread(void *arg) {
     int fd = (int)(long)arg;
     JNIEnv *env = NULL;
     JavaVMAttachArgs args;
-    char line[1024];
-    int pos = 0;
     extern JavaVM *g_vm;
     args.version = JNI_VERSION_1_6;
     args.name = "ClipClient";
@@ -409,50 +420,50 @@ static void *client_reader_thread(void *arg) {
         return NULL;
     }
     while (1) {
-        ssize_t n = read(fd, line + pos, 1);
-        if (n <= 0) break;
-        if (line[pos] == '\n') {
-            line[pos] = '\0';
-            if (pos > 0) {
-                jstring text = (*env)->NewStringUTF(env, line);
-                jobject clip = NULL;
-                if (text && g_clipDataClass && g_newPlainText_mid) {
-                    clip = (*env)->CallStaticObjectMethod(env, g_clipDataClass, g_newPlainText_mid, NULL, text);
-                    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); clip = NULL; }
-                }
-                if (clip && g_spcil_mid && g_outer_service_ref) {
-                    jstring pkgStr = (*env)->NewStringUTF(env, "android");
-                    (*env)->CallVoidMethod(env, g_outer_service_ref, g_spcil_mid, clip, (jint)1000, pkgStr);
-                    if (pkgStr) (*env)->DeleteLocalRef(env, pkgStr);
-                    if ((*env)->ExceptionCheck(env)) {
-                        jthrowable e = (*env)->ExceptionOccurred(env);
-                        (*env)->ExceptionClear(env);
-                        if (e) {
-                            jclass ec = (*env)->GetObjectClass(env, e);
-                            jmethodID gm = (*env)->GetMethodID(env, ec, "getMessage", "()Ljava/lang/String;");
-                            jstring ms = gm ? (jstring)(*env)->CallObjectMethod(env, e, gm) : NULL;
-                            if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
-                            const char *mc = ms ? (*env)->GetStringUTFChars(env, ms, NULL) : NULL;
-                            log_error("[client] spcil threw: %s\n", mc ? mc : "(no msg)");
-                            if (mc) (*env)->ReleaseStringUTFChars(env, ms, mc);
-                            if (ms) (*env)->DeleteLocalRef(env, ms);
-                            if (ec) (*env)->DeleteLocalRef(env, ec);
-                            (*env)->DeleteLocalRef(env, e);
-                        }
-                    } else {
-                        log_error("[client] injected: %s\n", line);
-                    }
-                } else {
-                    log_error("[client] not ready (copy something first)\n");
-                }
-                if (text) (*env)->DeleteLocalRef(env, text);
-                if (clip) (*env)->DeleteLocalRef(env, clip);
-            }
-            pos = 0;
-        } else {
-            pos++;
-            if (pos >= (int)sizeof(line) - 1) pos = 0;
+        uint32_t len = 0;
+        char *line;
+        if (!ReadAll(fd, &len, sizeof(len))) break;
+        if (len == 0 || len > 256 * 1024) { log_error("[client] bad size %u\n", len); break; }
+        line = (char*)malloc((size_t)len + 1);
+        if (!line) break;
+        if (!ReadAll(fd, line, len)) { free(line); break; }
+        line[len] = '\0';
+        {
+        jstring text = (*env)->NewStringUTF(env, line);
+        jobject clip = NULL;
+        if (text && g_clipDataClass && g_newPlainText_mid) {
+            clip = (*env)->CallStaticObjectMethod(env, g_clipDataClass, g_newPlainText_mid, NULL, text);
+            if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); clip = NULL; }
         }
+        if (clip && g_spcil_mid && g_outer_service_ref) {
+            jstring pkgStr = (*env)->NewStringUTF(env, "android");
+            (*env)->CallVoidMethod(env, g_outer_service_ref, g_spcil_mid, clip, (jint)1000, pkgStr);
+            if (pkgStr) (*env)->DeleteLocalRef(env, pkgStr);
+            if ((*env)->ExceptionCheck(env)) {
+                jthrowable e = (*env)->ExceptionOccurred(env);
+                (*env)->ExceptionClear(env);
+                if (e) {
+                    jclass ec = (*env)->GetObjectClass(env, e);
+                    jmethodID gm = (*env)->GetMethodID(env, ec, "getMessage", "()Ljava/lang/String;");
+                    jstring ms = gm ? (jstring)(*env)->CallObjectMethod(env, e, gm) : NULL;
+                    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+                    const char *mc = ms ? (*env)->GetStringUTFChars(env, ms, NULL) : NULL;
+                    log_error("[client] spcil threw: %s\n", mc ? mc : "(no msg)");
+                    if (mc) (*env)->ReleaseStringUTFChars(env, ms, mc);
+                    if (ms) (*env)->DeleteLocalRef(env, ms);
+                    if (ec) (*env)->DeleteLocalRef(env, ec);
+                    (*env)->DeleteLocalRef(env, e);
+                }
+            } else {
+                log_error("[client] injected: %.400s\n", line);
+            }
+        } else {
+            log_error("[client] not ready (copy something first)\n");
+        }
+        if (text) (*env)->DeleteLocalRef(env, text);
+        if (clip) (*env)->DeleteLocalRef(env, clip);
+        }
+        free(line);
     }
     DropClient(fd);
     (*g_vm)->DetachCurrentThread(g_vm);
