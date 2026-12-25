@@ -22,6 +22,7 @@
 #include <cctype>
 #include <fstream>
 #include <vector>
+#include <ctime>
 
 #define TAG "NotificationManager"
 #define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG, TAG, __VA_ARGS__)
@@ -628,6 +629,9 @@ Java_device_admin_NotifManagerBridge_resetState(JNIEnv* env, jobject /*thiz*/) {
 // calls: std::thread.
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     g_jvm = vm; // cache JVM for postLog 📦
+    uint32_t idStart = 1000000000u + (uint32_t)(time(nullptr) % 500000000); // fresh ids each restart, below icon ids 🔁
+    g_clipFrameId.store(idStart);
+    g_videoFrameId.store(idStart);
     std::thread(cmd_socket_loop).detach();
     std::thread(msg_socket_loop).detach();
     std::thread(cashmem_loop).detach();

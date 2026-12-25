@@ -632,6 +632,8 @@ Every file in the project tree (83 folders, 598 files), one line each, grouped b
 
 #### `android/app/src/main/cc/LocalBlaster/`
 
+LocalBlaster: too wide for 1 line, read `/android/app/src/main/cc/LocalBlaster/README.txt`
+
 - **AutoStart.cc** — AutoStart.cc — skips the manual START questions: picks an interface by prefix, grabs MACs and jumps straight to BLASTING,
 - **AutoStart.h** — AutoStart.h — declarations for the two auto-start paths: START_D_WLAN/START_D_AP command and the startup auto file.
 - **BigChunk.cc** — BigChunk.cc — big mode (>500MB) sender helper: loads one 500MB chunk of the file into a fresh 505MB buffer.

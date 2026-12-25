@@ -22,6 +22,7 @@
 #include <cctype>
 #include <fstream>
 #include <vector>
+#include <ctime>
 
 #define TAG "IconManager"
 #define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG, TAG, __VA_ARGS__)
@@ -340,6 +341,7 @@ Java_device_admin_IconManagerBridge_sendIcon(JNIEnv* env, jobject /*thiz*/, jbyt
 // cmd + cashmem threads at lib load. calls: FindClass, NewGlobalRef, std::thread.
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     g_jvm = vm;
+    g_iconFrameId.store((uint32_t)time(nullptr)); // ids never restart from 1 again 🔁
     JNIEnv* env = nullptr;
     if (vm->GetEnv((void**)&env, JNI_VERSION_1_6) == JNI_OK) {
         jclass local = env->FindClass("device/admin/IconManagerBridge");
