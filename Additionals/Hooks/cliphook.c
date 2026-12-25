@@ -86,7 +86,7 @@ static int g_client_fds[MAX_CLIENTS];
 static int g_client_count = 0;
 static pthread_mutex_t g_client_mutex = PTHREAD_MUTEX_INITIALIZER;
 
-// function:broadcast_to_clients — send text+\n to every connected client, drop dead ones. calls: pthread_mutex_lock, write, close.
+// function:broadcast_to_clients — send text+\n to every connected client, drop dead ones. calls: pthread_mutex_lock, write, shutdown.
 static void broadcast_to_clients(const char *text) {
     char line[1100];
     int n, i;
@@ -96,10 +96,7 @@ static void broadcast_to_clients(const char *text) {
     pthread_mutex_lock(&g_client_mutex);
     for (i = 0; i < g_client_count; i++) {
         if (write(g_client_fds[i], line, n) != n) {
-            close(g_client_fds[i]);
-            g_client_fds[i] = g_client_fds[g_client_count - 1];
-            g_client_count--;
-            i--;
+            shutdown(g_client_fds[i], SHUT_RDWR);
         }
     }
     pthread_mutex_unlock(&g_client_mutex);
@@ -381,6 +378,20 @@ static void hook_setPrimaryClip(void *am, void *this_obj, void *clip, void *pkg,
     }
     pthread_mutex_unlock(&g_queue_mutex);
 }
+// function:DropClient — remove fd from client list under lock, then close it. calls: pthread_mutex_lock, close.
+static void DropClient(int fd) {
+    int i;
+    pthread_mutex_lock(&g_client_mutex);
+    for (i = 0; i < g_client_count; i++) {
+        if (g_client_fds[i] == fd) {
+            g_client_fds[i] = g_client_fds[--g_client_count];
+            break;
+        }
+    }
+    close(fd);
+    pthread_mutex_unlock(&g_client_mutex);
+}
+
 // function:client_reader_thread — reads newline-delimited lines from one socket client, injects each as a copy. calls: AttachCurrentThread, read, NewStringUTF, CallStaticObjectMethod, CallVoidMethod, log_error.
 static void *client_reader_thread(void *arg) {
     int fd = (int)(long)arg;
@@ -394,7 +405,7 @@ static void *client_reader_thread(void *arg) {
     args.group = NULL;
     if ((*g_vm)->AttachCurrentThread(g_vm, &env, &args) != JNI_OK) {
         log_error("[client] attach failed\n");
-        close(fd);
+        DropClient(fd);
         return NULL;
     }
     while (1) {
@@ -443,7 +454,7 @@ static void *client_reader_thread(void *arg) {
             if (pos >= (int)sizeof(line) - 1) pos = 0;
         }
     }
-    close(fd);
+    DropClient(fd);
     (*g_vm)->DetachCurrentThread(g_vm);
     return NULL;
 }
@@ -485,6 +496,7 @@ static void *socket_server_thread(void *arg) {
         pthread_t tid;
         if (pthread_create(&tid, NULL, client_reader_thread, (void*)(long)cfd) != 0) {
             log_error("[sock] pthread_create client failed\n");
+            DropClient(cfd);
         } else {
             pthread_detach(tid);
         }

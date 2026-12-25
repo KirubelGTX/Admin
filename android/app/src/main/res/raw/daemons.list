@@ -1,13 +1,13 @@
 # admin daemons — one per line, key="value" pairs, order does not matter
 # keys: name path critical uid domain cleanup launch_type cmd boot
 # boot="0" means do NOT auto-start at boot (must be STARTed manually); default is 1
-name="CASHMEM"              path="/data/admin/daemons/CASHMEM"      critical="1" uid="0" domain="u:r:su:s0" cleanup="1" launch_type="normal"      cmd=""
-name="LocalBlaster"         path="/data/admin/daemons/LocalBlaster" critical="1" uid="0" domain="u:r:su:s0" cleanup="1" launch_type="normal"      cmd=""
-name="FileManager"          path="/data/admin/daemons/FileManager"  critical="1" uid="0" domain="u:r:su:s0" cleanup="1" launch_type="normal"      cmd=""
-name="TouchServer"          path="/data/admin/daemons/TouchServer"  critical="1" uid="0" domain="u:r:su:s0" cleanup="1" launch_type="normal"      cmd=""
-name="alarmd"               path="/data/admin/daemons/alarmd"       critical="1" uid="0" domain="u:r:su:s0" cleanup="1" launch_type="normal"      cmd=""
-name="Launcher"             path="/data/admin/daemons/Launcher"     critical="0" uid="0" domain="u:r:su:s0" cleanup="1" launch_type="normal"      cmd=""
-name="clipboard"            path="/data/admin/daemons/clipboard"    critical="1" uid="0" domain="u:r:su:s0" cleanup="1" launch_type="normal"      cmd=""
-name="Focus"                path="/data/admin/daemons/Focus"        critical="1" uid="0" domain="u:r:su:s0" cleanup="1" launch_type="normal"      cmd=""
-name="tailscaled"           path="/data/admin/daemons/tailscaled"   critical="1" uid="0" domain="u:r:su:s0" cleanup="1" launch_type="shell"       cmd="mkdir -p /data/admin/NetCon && /data/admin/daemons/tailscaled --tun=tailscale0 --state=/data/admin/NetCon/tailscaled.state --socket=/data/admin/NetCon/tailscaled.sock --port=41641"
-name="netcon"               path="/data/admin/daemons/netcon"       critical="1" uid="0" domain="u:r:su:s0" cleanup="1" launch_type="normal"      cmd=""
+name="CASHMEM"              path="/data/admin/daemons/CASHMEM"      critical="1" uid="0" domain="u:r:system_app:s0" cleanup="1" launch_type="normal"      cmd=""
+name="LocalBlaster"         path="/data/admin/daemons/LocalBlaster" critical="1" uid="0" domain="u:r:system_app:s0" cleanup="1" launch_type="normal"      cmd=""
+name="FileManager"          path="/data/admin/daemons/FileManager"  critical="1" uid="0" domain="u:r:system_app:s0" cleanup="1" launch_type="normal"      cmd=""
+name="TouchServer"          path="/data/admin/daemons/TouchServer"  critical="1" uid="0" domain="u:r:system_app:s0" cleanup="1" launch_type="normal"      cmd=""
+name="alarmd"               path="/data/admin/daemons/alarmd"       critical="1" uid="0" domain="u:r:system_app:s0" cleanup="1" launch_type="normal"      cmd=""
+name="Launcher"             path="/data/admin/daemons/Launcher"     critical="0" uid="0" domain="u:r:system_app:s0" cleanup="1" launch_type="normal"      cmd=""
+name="clipboard"            path="/data/admin/daemons/clipboard"    critical="1" uid="0" domain="u:r:system_app:s0" cleanup="1" launch_type="normal"      cmd=""
+name="Focus"                path="/data/admin/daemons/Focus"        critical="1" uid="0" domain="u:r:system_app:s0" cleanup="1" launch_type="normal"      cmd=""
+name="tailscaled"           path="/data/admin/daemons/tailscaled"   critical="1" uid="0" domain="u:r:system_app:s0" cleanup="1" launch_type="shell"       cmd="mkdir -p /data/admin/NetCon && /data/admin/daemons/tailscaled --tun=tailscale0 --state=/data/admin/NetCon/tailscaled.state --socket=/data/admin/NetCon/tailscaled.sock --port=41641"
+name="netcon"               path="/data/admin/daemons/netcon"       critical="1" uid="0" domain="u:r:system_app:s0" cleanup="1" launch_type="normal"      cmd=""
