@@ -54,3 +54,4 @@ app.*.map.json
 /android/app/src/main/cc/LocalBlaster/build/
 /.vscode/
 /android/build/
+/token.txt

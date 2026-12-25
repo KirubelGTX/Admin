@@ -145,6 +145,8 @@ object HotspotManager {
     @Volatile private var lastResetAt = 0L
     // var:connectedMacs — last known list of MACs on the hotspot, used for join/leave diffs 📋
     @Volatile private var connectedMacs: List<String> = emptyList()
+    // var:firstCallback — true until the first SoftApCallback fire (that one is launch-time replay, not a real event) 🔕
+    @Volatile private var firstCallback = true
     // function:getConnectedMacs — returns the last known hotspot MAC list. calls: nothing.
     fun getConnectedMacs(): List<String> = connectedMacs
     @Volatile
@@ -188,36 +190,12 @@ object HotspotManager {
         }.start()
     }
 
-    // function:onClientsChanged — debounced handler for client count changes. calls: DaemonSocket.sendCommand, Shell.restart, fireClipboardReset, fireNotifReset, getConnected, notify, EngineBrain.checkTrustedAndDeploy.
+    // function:onClientsChanged — debounced handler for client count changes. calls: fireClipboardReset, fireNotifReset, getConnected, notify, EngineBrain.checkTrustedAndDeploy.
     private fun onClientsChanged(count: Int, cbMacs: List<String>?) {
         // cancel previous pending fire, only act on the last one after 300ms
         pendingClientCheck?.let { debounceHandler.removeCallbacks(it) }
         val run = Runnable {
             val ctx = EngineBrain.appContext ?: return@Runnable
-            // restart LocalBlaster via almighty on every client change — first ask via RESUME so it flushes partial transfer state, then restart 🔄
-            Thread {
-                val completer = java.util.concurrent.CompletableFuture<Boolean>()
-                var listener: ((String) -> Unit)? = null
-                var gotReply = false
-                try {
-                    listener = { line ->
-                        if ((line.contains("RESUMED") || line.contains("ER01")) && !completer.isDone) {
-                            completer.complete(true)
-                        }
-                    }
-                    LogStore.addListener(listener!!)
-                    val sent = DaemonSocket.sendCommand("RESUME")
-                    if (sent) {
-                        gotReply = try { completer.get(3, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { false }
-                    }
-                } finally {
-                    if (listener != null) LogStore.removeListener(listener!!)
-                }
-                LogStore.push("📶 HotspotManager: RESUME → ${if (gotReply) "ok" else "no reply (3s)"}")
-                val r = Shell.restart("LocalBlaster").exec()
-                val reply = r.out.joinToString(" ").trim().ifEmpty { "(no reply)" }
-                LogStore.push("📶 HotspotManager: RESTART LocalBlaster → $reply")
-            }.start()
             // if a device disappeared since last check, reset clipboard daemon + CASHMEM clip blocks 🔄
             if (count < lastClientCount) {
                 fireClipboardReset()
@@ -237,7 +215,7 @@ object HotspotManager {
             val joinedList = resolved.filter { it !in previous }
             for (mac in leftList) {
                 LogStore.push("📴 device left hotspot: $mac")
-                notify(ctx, "📴 Device disconnected", mac)
+                if (!firstCallback) notify(ctx, "📴 Device disconnected", mac)
             }
             if (leftList.isNotEmpty()) writeLastConnectedTime()
             for (mac in joinedList) {
@@ -247,12 +225,12 @@ object HotspotManager {
             connectedMacs = resolved
             if (count == 0) {
                 Log.d(TAG, "no clients — hotspot idle 📡")
-                notify(ctx, "📴 Hotspot", "All devices disconnected — 0 connected")
+                if (!firstCallback) notify(ctx, "📴 Hotspot", "All devices disconnected — 0 connected")
             } else {
                 val macs = resolved
                 val macList = if (macs.isEmpty()) "unknown" else macs.joinToString(", ")
                 Log.d(TAG, "$count client(s) connected — UniversalM will check 👀")
-                notify(ctx, "📡 Hotspot — $count device(s)", "MACs: $macList")
+                if (!firstCallback) notify(ctx, "📡 Hotspot — $count device(s)", "MACs: $macList")
 
                 // hotspot client present → flip link mode to ap, BT manager will idle 🎚️
                 EngineBrain.setLinkMode("ap")
@@ -292,6 +270,7 @@ object HotspotManager {
                 macGrabberThread = t
                 t.start()
             }
+            firstCallback = false
         }
         pendingClientCheck = run
         debounceHandler.postDelayed(run, 300)
