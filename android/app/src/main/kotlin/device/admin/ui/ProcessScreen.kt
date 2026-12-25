@@ -66,12 +66,12 @@ fun ProcessScreen(onBack: () -> Unit) {
     }
 
     // function:grantRoot — shows spinner dialog, calls Process.grantRoot, flips to result, auto-dismisses. calls: Process.grantRoot.
-    fun grantRoot(pid: Int) {
+    fun grantRoot(pid: Int, domain: String) {
         showRootDialog = true
         rootLoading    = true
         rootResult     = null
         scope.launch {
-            val ok = withContext(Dispatchers.IO) { Process.grantRoot(pid) }
+            val ok = withContext(Dispatchers.IO) { Process.grantRoot(pid, domain) }
             rootLoading = false
             rootResult  = ok
             delay(800)
@@ -134,7 +134,7 @@ fun ProcessScreen(onBack: () -> Unit) {
                     onClick = {
                         when (action) {
                             "Signal"      -> signalProc = proc
-                            "Root Access" -> { grantRoot(pid); sheetProc = null }
+                            "Root Access" -> { grantRoot(pid, proc["label"] ?: ""); sheetProc = null }
                         }
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)

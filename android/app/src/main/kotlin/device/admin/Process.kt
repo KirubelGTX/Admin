@@ -11,14 +11,14 @@ import java.io.FileOutputStream
 // object:Process — singleton owning process listing, signal sending, and root granting.
 object Process {
 
-    // function:parsePsLine — splits one "ps -AZ" line into label/pid/name; returns null on header/bad line. calls: nothing.
+    // function:parsePsLine — splits one "ps -AZ" line into label/user/pid/name; returns null on header/bad line. calls: nothing.
     fun parsePsLine(line: String): Map<String, String>? {
         val t = line.trim()
         if (t.isEmpty() || t.startsWith("LABEL") || t.startsWith("USER")) return null
         val parts = t.split(Regex("\\s+"))
-        if (parts.size < 4) return null
+        if (parts.size < 9) return null
         val pid = parts[2].toIntOrNull() ?: return null
-        return mapOf("label" to parts[0], "pid" to pid.toString(), "name" to parts.last())
+        return mapOf("label" to parts[0], "user" to parts[1], "pid" to pid.toString(), "name" to parts.last())
     }
 
     // function:getProcesses — runs "ps -AZ" via Shell, parses every line into a list of maps. calls: Shell.cmd, parsePsLine.
@@ -37,12 +37,12 @@ object Process {
         return r.isSuccess
     }
 
-    // function:grantRoot — writes "uid <pid> 0" then "proc <pid> u:r:su:s0" to /proc/selset with 100ms gap, returns true if both writes land. calls: FileOutputStream, Thread.sleep.
-    fun grantRoot(pid: Int): Boolean {
+    // function:grantRoot — writes "uid <pid> 0" then "proc <pid> <domain>" to /proc/selset with 100ms gap, returns true if both writes land. calls: FileOutputStream, Thread.sleep.
+    fun grantRoot(pid: Int, domain: String): Boolean {
         return try {
             FileOutputStream("/proc/selset").use { it.write("uid $pid 0\n".toByteArray()) }
             Thread.sleep(100)
-            FileOutputStream("/proc/selset").use { it.write("proc $pid u:r:su:s0\n".toByteArray()) }
+            FileOutputStream("/proc/selset").use { it.write("proc $pid $domain\n".toByteArray()) }
             true
         } catch (e: Throwable) {
             android.util.Log.e("Process", "grantRoot failed for $pid: ${e.message}")
