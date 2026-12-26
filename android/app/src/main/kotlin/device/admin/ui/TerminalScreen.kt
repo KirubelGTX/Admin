@@ -113,7 +113,7 @@ fun TerminalScreen(onBack: () -> Unit) {
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(DarkBg)) {
+    Column(modifier = Modifier.fillMaxSize().background(DarkBg).imePadding()) {
 
         // header
         Row(

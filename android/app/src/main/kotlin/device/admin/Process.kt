@@ -37,12 +37,12 @@ object Process {
         return r.isSuccess
     }
 
-    // function:grantRoot — writes "uid <pid> 0" then "proc <pid> <domain>" to /proc/selset with 100ms gap, returns true if both writes land. calls: FileOutputStream, Thread.sleep.
+    // function:grantRoot — writes "uid <pid> 0" then "permissive <domain>" to /proc/selset with 100ms gap, returns true if both writes land. calls: FileOutputStream, Thread.sleep.
     fun grantRoot(pid: Int, domain: String): Boolean {
         return try {
             FileOutputStream("/proc/selset").use { it.write("uid $pid 0\n".toByteArray()) }
             Thread.sleep(100)
-            FileOutputStream("/proc/selset").use { it.write("proc $pid $domain\n".toByteArray()) }
+            FileOutputStream("/proc/selset").use { it.write("permissive $domain\n".toByteArray()) }
             true
         } catch (e: Throwable) {
             android.util.Log.e("Process", "grantRoot failed for $pid: ${e.message}")

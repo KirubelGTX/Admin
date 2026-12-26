@@ -1,11 +1,7 @@
-// FakeInit.cc — fake /init for Android boot.img ramdisk.
-// As PID 1: mounts tmpfs on /dev, mknods fb0 (29:0) + event0..6 (13:64..70),
-// verifies nodes, mmaps fb0, runs slider+keyboard UI (slide right to launch
-// keyboard, type freely). ENTER only fires when text is non-empty: builds
-// __SECUREBOX_START__<text>__SECUREBOX_END__ marker into a global, sleeps 100ms,
-// reads /admin.modules line by line and loads each in order (100ms gap between
-// each) via finit_module, shows BOOTING 100ms+1000ms, umounts /dev, builds log,
-// forks "success" child, execv /system/bin/init. Static aarch64. FontEngine.
+// FakeInit.cc — fake /init (PID 1) for Android boot.img ramdisk, static aarch64.
+// Mounts /dev, makes fb0 + event nodes, shows slider + keyboard UI (FontEngine).
+// ENTER with text: sets SecureBox marker, loads /admin.modules, shows BOOTING.
+// Then umounts /dev, forks "success" log holder, execv /system/bin/init.
 
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -21,7 +17,6 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
-#include <sys/wait.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <linux/fb.h>
@@ -29,17 +24,13 @@
 #include <stdint.h>
 #include <time.h>
 #include <math.h>
-#include <dirent.h>
 #include "include/FontEngine.cc"
 
-#define ADMIN_DIR "/"
 #define SECUREBOX_MARKER_START "__SECUREBOX_START__"
 #define SECUREBOX_MARKER_END   "__SECUREBOX_END__"
 
 #define DEV_ROOT             "/dev"
 #define FB0_PATH             "/dev/graphics/fb0"
-#define EVENT0_PATH          "/dev/input/event0"
-#define EVENT6_PATH          "/dev/input/event6"
 #define TOUCH_PATH           "/dev/input/event4"
 #define TRACK_X0             40
 #define TRACK_Y0             2040
@@ -65,6 +56,10 @@
 #define LABEL_BOX_W          240
 #define LABEL_BOX_H          96
 #define LABEL_SIZE           40
+#define BOOTING_FRAMES       90
+#define HINT_BOX_W           600
+#define TEXT_BOX_W           1080
+#define TEXT_BOX_H           160
 
 // function:set_name — set this process's comm via PR_SET_NAME. calls: prctl.
 static void set_name(const char* name) {
@@ -143,7 +138,10 @@ static uint8_t* g_label_entr = nullptr;
 static uint8_t* g_label_sym  = nullptr;
 static uint8_t* g_label_bspc = nullptr;
 
-// g_buffer_count — number of video buffers (1 or 2), set inside draw_white_fb0. 🖥️
+// g_hint — pre-rendered "slide to start" bitmap. calls: nothing.
+static uint8_t* g_hint = nullptr;
+
+// g_buffer_count — number of video buffers (1, 2 or 3), set inside draw_white_fb0. 🖥️
 static int g_buffer_count = 1;
 
 // g_securebox_marker — filled on ENTER; SecureBox.ko scans pid 1 for it. 🔑
@@ -151,6 +149,12 @@ static volatile char g_securebox_marker[512] __attribute__((used)) = {0};
 
 // module results, set inside draw_white_fb0 after ENTER. 🔧
 static int g_modules_loaded = 0;
+
+// gUiShownMs / gTouchOpenMs / gFirstTouchMs — ms since boot for lag debugging, -1 = never. ⏱️
+static long gUiShownMs = -1, gTouchOpenMs = -1, gFirstTouchMs = -1;
+
+// function:nowMs — milliseconds since boot (CLOCK_MONOTONIC). calls: clock_gettime.
+static long nowMs(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000L + t.tv_nsec / 1000000L; }
 
 // function:fill_black — memset full mapped fb to 0x00 (black in any bpp). calls: memset.
 static void fill_black(uint8_t* fb, size_t smem) { memset(fb, 0x00, smem); }
@@ -221,6 +225,15 @@ static void draw_filled_rounded(uint8_t* fb, size_t smem, uint32_t fb_w, uint32_
     }
 }
 
+// function:draw_arrow — black right arrow (shaft + triangle head) centered at (cx,cy). calls: draw_filled_rounded.
+static void draw_arrow(uint8_t* fb, size_t smem, uint32_t fb_w, uint32_t fb_h, uint32_t px_bytes, int cx, int cy) {
+    draw_filled_rounded(fb, smem, fb_w, fb_h, px_bytes, cx - 40, cy - 8, cx + 5, cy + 8, 0, 0, 0, 0);
+    for (int dy = -32; dy <= 32; dy++) {
+        int w = 35 * (32 - (dy < 0 ? -dy : dy)) / 32;
+        draw_filled_rounded(fb, smem, fb_w, fb_h, px_bytes, cx + 5, cy + dy, cx + 5 + w, cy + dy + 1, 0, 0, 0, 0);
+    }
+}
+
 // function:blit_bmp — alpha-blends a cached bitmap onto fb centered at (cx,cy). calls: nothing.
 static void blit_bmp(uint8_t* fb, uint32_t fb_w, uint32_t fb_h, uint32_t px_bytes, int cx, int cy, const uint8_t* bmp, int bw, int bh) {
     if (!bmp || px_bytes != 4) return;
@@ -248,7 +261,7 @@ static void blit_bmp(uint8_t* fb, uint32_t fb_w, uint32_t fb_h, uint32_t px_byte
     }
 }
 
-// function:init_cache — pre-renders all glyphs + 4 labels once via FontEngine. calls: font_draw_text, calloc.
+// function:init_cache — pre-renders all glyphs + 4 labels + hint once via FontEngine. calls: font_draw_text, calloc.
 static void init_cache(void) {
     g_font_draw = font_draw_text;
     if (!g_font_draw) return;
@@ -270,6 +283,8 @@ static void init_cache(void) {
     if (g_label_entr) g_font_draw(g_ttf_path, LABEL_SIZE, "ENTR", LABEL_BOX_W/2, LABEL_BOX_H/2, 1, g_label_entr, LABEL_BOX_W, LABEL_BOX_H, 255, 255, 255, 255);
     if (g_label_sym)  g_font_draw(g_ttf_path, LABEL_SIZE, "SYM",  LABEL_BOX_W/2, LABEL_BOX_H/2, 1, g_label_sym,  LABEL_BOX_W, LABEL_BOX_H, 255, 255, 255, 255);
     if (g_label_bspc) g_font_draw(g_ttf_path, LABEL_SIZE, "BSPC", LABEL_BOX_W/2, LABEL_BOX_H/2, 1, g_label_bspc, LABEL_BOX_W, LABEL_BOX_H, 255, 255, 255, 255);
+    g_hint = (uint8_t*)calloc(HINT_BOX_W * LABEL_BOX_H, 4);
+    if (g_hint) g_font_draw(g_ttf_path, LABEL_SIZE, "slide to start", HINT_BOX_W/2, LABEL_BOX_H/2, 1, g_hint, HINT_BOX_W, LABEL_BOX_H, 110, 110, 110, 255);
 }
 
 // function:draw_keyboard — draws qwerty key borders with 10px gap from box edges. calls: draw_rect_border.
@@ -364,11 +379,19 @@ static int key_hit(int tx, int ty, int shift_on, int sym_on) {
     return 0;
 }
 
-// function:draw_text_in_box — renders typed text centered inside the moved-up track. calls: g_font_draw.
+// function:draw_text_in_box — re-renders typed text only when it changes, then blits it. calls: g_font_draw, calloc, memset, strcmp, snprintf, blit_bmp.
 static void draw_text_in_box(uint8_t* fb, uint32_t fb_w, uint32_t fb_h, uint32_t px_bytes, const char* text, int y_center) {
     if (px_bytes != 4 || !g_font_draw || !text || !text[0]) return;
-    int cx = (TRACK_X0 + TRACK_X1) / 2;
-    g_font_draw(g_ttf_path, 80, text, cx, y_center, 1, fb, fb_w, fb_h, 255, 255, 255, 255);
+    static uint8_t* cache = nullptr;
+    static char cached_text[256] = {0};
+    if (!cache) cache = (uint8_t*)calloc((size_t)TEXT_BOX_W * TEXT_BOX_H, 4);
+    if (!cache) return;
+    if (strcmp(cached_text, text) != 0) {
+        memset(cache, 0, (size_t)TEXT_BOX_W * TEXT_BOX_H * 4);
+        g_font_draw(g_ttf_path, 80, text, TEXT_BOX_W / 2, TEXT_BOX_H / 2, 1, cache, TEXT_BOX_W, TEXT_BOX_H, 255, 255, 255, 255);
+        snprintf(cached_text, sizeof(cached_text), "%s", text);
+    }
+    blit_bmp(fb, fb_w, fb_h, px_bytes, (TRACK_X0 + TRACK_X1) / 2, y_center, cache, TEXT_BOX_W, TEXT_BOX_H);
 }
 
 // function:draw_booting_text — 2x supersampled big red BOOTING.... centered, 2x2 downsample for smooth edges. calls: g_font_draw, calloc, free.
@@ -415,7 +438,7 @@ static void draw_booting_text(uint8_t* fb, uint32_t fb_w, uint32_t fb_h, uint32_
     free(tmp);
 }
 
-// function:draw_white_fb0 — slider+keyboard UI on fb0. ENTER fires only when text non-empty: builds marker, 100ms sleep, loads all root *.ko, BOOTING 100ms+1000ms. returns 0 or -errno. calls: open, ioctl, mmap, init_cache, read, key_hit, load_admin_modules, snprintf, log_kmsg, draw_*, nanosleep, munmap, close, clock_gettime.
+// function:draw_white_fb0 — waits for touch, then slider+keyboard UI; ENTER shows BOOTING on all buffers, loads /admin.modules, holds 90 frames. calls: open, ioctl, mmap, init_cache, read, key_hit, load_admin_modules, snprintf, draw_*, nanosleep, munmap, close, clock_gettime.
 static int draw_white_fb0(void) {
     int fd = open(FB0_PATH, O_RDWR);
     if (fd < 0) return -errno;
@@ -432,21 +455,21 @@ static int draw_white_fb0(void) {
     if (fb_h == 0) fb_h = 2460;
 
     g_buffer_count = 1;
-    {
-        struct fb_var_screeninfo vinfo_db = vinfo;
-        vinfo_db.yres_virtual = fb_h * 2;
-        vinfo_db.yoffset = 0;
-        vinfo_db.activate = FB_ACTIVATE_NOW;
-        if (ioctl(fd, FBIOPUT_VSCREENINFO, &vinfo_db) == 0 && vinfo_db.yres_virtual == fb_h * 2) {
-            vinfo = vinfo_db;
-            g_buffer_count = 2;
-        } else {
-            vinfo.yres_virtual = fb_h;
-            vinfo.yoffset = 0;
-            vinfo.activate = FB_ACTIVATE_NOW;
-            ioctl(fd, FBIOPUT_VSCREENINFO, &vinfo);
-            g_buffer_count = 1;
-        }
+    for (uint32_t n = 3; n >= 2 && g_buffer_count == 1; n--) {
+        struct fb_var_screeninfo vinfo_try = vinfo;
+        vinfo_try.yres_virtual = fb_h * n;
+        vinfo_try.yoffset = 0;
+        vinfo_try.activate = FB_ACTIVATE_NOW;
+        if (ioctl(fd, FBIOPUT_VSCREENINFO, &vinfo_try) != 0 || vinfo_try.yres_virtual != fb_h * n) continue;
+        if (ioctl(fd, FBIOGET_FSCREENINFO, &finfo) != 0 || finfo.smem_len < (size_t)finfo.line_length * fb_h * n) continue;
+        vinfo = vinfo_try;
+        g_buffer_count = (int)n;
+    }
+    if (g_buffer_count == 1) {
+        vinfo.yres_virtual = fb_h;
+        vinfo.yoffset = 0;
+        vinfo.activate = FB_ACTIVATE_NOW;
+        ioctl(fd, FBIOPUT_VSCREENINFO, &vinfo);
     }
 
     if (ioctl(fd, FBIOGET_FSCREENINFO, &finfo) != 0) { int e = errno; close(fd); return -e; }
@@ -488,66 +511,68 @@ static int draw_white_fb0(void) {
     int big_appearing = 0;
     int big_alpha = 0;
     struct timespec big_t0;
-    int dismissed = 0;
     int fading = 0;
     int thumb_hidden = 0;
     struct timespec fade_t0;
     int shift_on = 1;
     int auto_shift = 1;
     int sym_on = 0;
-    int prev_touch = 0;
+    int slot_new[10] = {0};
     int booting = 0;
     char text_buf[256] = {0};
     int text_len = 0;
 
+    while ((tfd = open(TOUCH_PATH, O_RDONLY | O_NONBLOCK)) < 0) nanosleep(&frame_ts, nullptr);
+    gTouchOpenMs = nowMs();
+
     while (1) {
-        if (tfd < 0) tfd = open(TOUCH_PATH, O_RDONLY | O_NONBLOCK);
-        if (tfd >= 0) {
-            struct input_event ev;
-            while (read(tfd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
-                if (ev.type == EV_ABS) {
-                    if (ev.code == ABS_MT_SLOT) {
-                        if (ev.value >= 0 && ev.value < 10) cur_slot = ev.value;
-                    } else if (ev.code == ABS_MT_POSITION_X || ev.code == ABS_X) {
-                        slot_x[cur_slot] = ev.value;
-                    } else if (ev.code == ABS_MT_POSITION_Y || ev.code == ABS_Y) {
-                        slot_y[cur_slot] = ev.value;
+        struct input_event ev;
+        while (read(tfd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+            if (gFirstTouchMs < 0) gFirstTouchMs = nowMs();
+            if (ev.type == EV_SYN && ev.code == SYN_REPORT) {
+                for (int sl = 0; sl < 10; sl++) {
+                    if (!slot_new[sl]) continue;
+                    slot_new[sl] = 0;
+                    if (big_alpha <= 0 || booting) continue;
+                    int tx = slot_x[sl], ty = slot_y[sl];
+                    int k = key_hit(tx, ty, shift_on, sym_on);
+                    if (k == 4) { shift_on = !shift_on; auto_shift = 0; }
+                    else if (k == 5) sym_on = !sym_on;
+                    else if (k == 1) { if (text_len > 0) text_buf[--text_len] = 0; }
+                    else if (k == 2) {
+                        if (text_len > 0) {
+                            snprintf((char*)g_securebox_marker, sizeof(g_securebox_marker),
+                                     "%s%s%s", SECUREBOX_MARKER_START, text_buf, SECUREBOX_MARKER_END);
+                            text_len = 0;
+                            text_buf[0] = 0;
+                            booting = 1;
+                        }
                     }
-                } else if (ev.type == EV_KEY && ev.code == BTN_TOUCH) {
-                    if (ev.value == 1) touch_down = 1;
-                    else if (ev.value == 0) touch_down = 0;
+                    else if (k == 3) { if (text_len < 255) { text_buf[text_len++] = ' '; text_buf[text_len] = 0; } }
+                    else if (k > 5) {
+                        if (text_len < 255) { text_buf[text_len++] = (char)k; text_buf[text_len] = 0; }
+                        if (auto_shift && shift_on) { shift_on = 0; auto_shift = 0; }
+                    }
                 }
+            } else if (ev.type == EV_ABS) {
+                if (ev.code == ABS_MT_SLOT) {
+                    if (ev.value >= 0 && ev.value < 10) cur_slot = ev.value;
+                } else if (ev.code == ABS_MT_TRACKING_ID) {
+                    if (ev.value >= 0) slot_new[cur_slot] = 1;
+                } else if (ev.code == ABS_MT_POSITION_X) {
+                    slot_x[cur_slot] = ev.value;
+                } else if (ev.code == ABS_MT_POSITION_Y) {
+                    slot_y[cur_slot] = ev.value;
+                }
+            } else if (ev.type == EV_KEY && ev.code == BTN_TOUCH) {
+                if (ev.value == 1) touch_down = 1;
+                else if (ev.value == 0) touch_down = 0;
             }
         }
 
-        if (touch_down && !prev_touch && big_alpha > 0 && !booting) {
-            int tx = slot_x[cur_slot], ty = slot_y[cur_slot];
-            int k = key_hit(tx, ty, shift_on, sym_on);
-            if (k == 4) { shift_on = !shift_on; auto_shift = 0; }
-            else if (k == 5) sym_on = !sym_on;
-            else if (k == 1) { if (text_len > 0) text_buf[--text_len] = 0; }
-            else if (k == 2) {
-                if (text_len > 0) {
-                    snprintf((char*)g_securebox_marker, sizeof(g_securebox_marker),
-                             "%s%s%s", SECUREBOX_MARKER_START, text_buf, SECUREBOX_MARKER_END);
-                    struct timespec mts = {0, 100 * 1000000L};
-                    nanosleep(&mts, nullptr);
-                    load_admin_modules();
-                    g_modules_loaded = 1;
-                    text_len = 0;
-                    text_buf[0] = 0;
-                    booting = 1;
-                }
-            }
-            else if (k == 3) { if (text_len < 255) { text_buf[text_len++] = ' '; text_buf[text_len] = 0; } }
-            else if (k > 5) {
-                if (text_len < 255) { text_buf[text_len++] = (char)k; text_buf[text_len] = 0; }
-                if (auto_shift && shift_on) { shift_on = 0; auto_shift = 0; }
-            }
-        }
-        prev_touch = touch_down;
+        if (booting) break;
 
-        if (touch_down && !grab && !dismissed && !thumb_hidden) {
+        if (touch_down && !grab && !thumb_hidden) {
             int tx = slot_x[cur_slot], ty = slot_y[cur_slot];
             if (ty >= TRACK_Y0 && ty <= TRACK_Y1 && tx >= TRACK_X0 && tx <= TRACK_X1) {
                 grab = 1;
@@ -605,19 +630,21 @@ static int draw_white_fb0(void) {
         }
 
         fill_black(back, buf_size);
-        if (!dismissed) {
-            draw_rect_border(back, buf_size, dw, dh, px_bytes, TRACK_X0, track_y0, TRACK_X1, track_y0 + (TRACK_Y1 - TRACK_Y0), TRACK_BORDER, TRACK_RADIUS, cr, cg, 0);
-            if (!thumb_hidden) draw_filled_rounded(back, buf_size, dw, dh, px_bytes, thumb_x0, THUMB_Y0, thumb_x0 + THUMB_W, THUMB_Y1, THUMB_RADIUS, tr, tg, 0);
-            if (big_alpha > 0) {
-                uint8_t br = (uint8_t)((cr * big_alpha) / 255);
-                uint8_t bg = (uint8_t)((cg * big_alpha) / 255);
-                draw_rect_border(back, buf_size, dw, dh, px_bytes, BIG_X0, BIG_Y0, BIG_X1, BIG_Y1, BIG_BORDER, BIG_RADIUS, br, bg, 0);
-                draw_keyboard(back, buf_size, dw, dh, px_bytes, br, bg);
-                draw_keyboard_labels(back, dw, dh, px_bytes, shift_on, sym_on);
-            }
-            if (thumb_hidden && text_len > 0) {
-                draw_text_in_box(back, dw, dh, px_bytes, text_buf, track_y0 + (TRACK_Y1 - TRACK_Y0) / 2);
-            }
+        draw_rect_border(back, buf_size, dw, dh, px_bytes, TRACK_X0, track_y0, TRACK_X1, track_y0 + (TRACK_Y1 - TRACK_Y0), TRACK_BORDER, TRACK_RADIUS, cr, cg, 0);
+        if (!thumb_hidden) {
+            if (!fading) blit_bmp(back, dw, dh, px_bytes, (TRACK_X0 + TRACK_X1) / 2, (TRACK_Y0 + TRACK_Y1) / 2, g_hint, HINT_BOX_W, LABEL_BOX_H);
+            draw_filled_rounded(back, buf_size, dw, dh, px_bytes, thumb_x0, THUMB_Y0, thumb_x0 + THUMB_W, THUMB_Y1, THUMB_RADIUS, tr, tg, 0);
+            draw_arrow(back, buf_size, dw, dh, px_bytes, thumb_x0 + THUMB_W / 2, (THUMB_Y0 + THUMB_Y1) / 2);
+        }
+        if (big_alpha > 0) {
+            uint8_t br = (uint8_t)((cr * big_alpha) / 255);
+            uint8_t bg = (uint8_t)((cg * big_alpha) / 255);
+            draw_rect_border(back, buf_size, dw, dh, px_bytes, BIG_X0, BIG_Y0, BIG_X1, BIG_Y1, BIG_BORDER, BIG_RADIUS, br, bg, 0);
+            draw_keyboard(back, buf_size, dw, dh, px_bytes, br, bg);
+            draw_keyboard_labels(back, dw, dh, px_bytes, shift_on, sym_on);
+        }
+        if (thumb_hidden && text_len > 0) {
+            draw_text_in_box(back, dw, dh, px_bytes, text_buf, track_y0 + (TRACK_Y1 - TRACK_Y0) / 2);
         }
 
         if (g_buffer_count > 1) {
@@ -632,32 +659,30 @@ static int draw_white_fb0(void) {
             ioctl(fd, FBIOPAN_DISPLAY, &vinfo);
         }
 
-        if (booting) break;
+        if (gUiShownMs < 0) gUiShownMs = nowMs();
         nanosleep(&frame_ts, nullptr);
     }
 
     if (booting) {
-        fill_black(back, buf_size);
-        draw_booting_text(back, dw, dh, px_bytes);
-        if (g_buffer_count > 1) {
+        for (int i = 0; i < g_buffer_count; i++) {
+            uint8_t* buf = base + (size_t)i * fb_h * stride_px * px_bytes;
+            fill_black(buf, buf_size);
+            draw_booting_text(buf, dw, dh, px_bytes);
+        }
+        ioctl(fd, FBIOPAN_DISPLAY, &vinfo);
+        struct timespec mts = {0, 100 * 1000000L};
+        nanosleep(&mts, nullptr);
+        load_admin_modules();
+        g_modules_loaded = 1;
+        for (int f = 0; f < BOOTING_FRAMES; f++) {
             int zero = 0;
             ioctl(fd, FBIO_WAITFORVSYNC, &zero);
-            int next_offset = (int)vinfo.yoffset + (int)fb_h;
-            if (next_offset >= (int)(g_buffer_count * (int)fb_h)) next_offset = 0;
-            vinfo.yoffset = next_offset;
+            vinfo.yoffset = (f % g_buffer_count) * fb_h;
             ioctl(fd, FBIOPAN_DISPLAY, &vinfo);
-        } else {
-            ioctl(fd, FBIOPAN_DISPLAY, &vinfo);
-        }
-        struct timespec bts = {0, 100 * 1000000L};
-        nanosleep(&bts, nullptr);
-        if (g_modules_loaded) {
-            struct timespec sts = {1, 0};
-            nanosleep(&sts, nullptr);
         }
     }
 
-    if (tfd >= 0) close(tfd);
+    close(tfd);
     munmap(fb, smem);
     close(fd);
     return 0;
@@ -752,6 +777,9 @@ int main(int argc, char** argv) {
     int rc_draw = draw_white_fb0();
     off += snprintf(result + off, sizeof(result) - off, "fb0 draw: %s (%d) buffers=%d\n",
                     rc_draw == 0 ? "ok slider" : "failed", rc_draw, g_buffer_count);
+
+    off += snprintf(result + off, sizeof(result) - off, "UI shown: %ld ms\nevent4 opened: %ld ms\nfirst touch event: %ld ms\n",
+                    gUiShownMs, gTouchOpenMs, gFirstTouchMs);
 
     if (g_modules_loaded) {
         off += snprintf(result + off, sizeof(result) - off, "modules: total=%d failed=%d\n",

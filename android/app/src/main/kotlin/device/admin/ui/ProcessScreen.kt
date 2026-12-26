@@ -5,6 +5,7 @@
 package device.admin.ui
 
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,6 +24,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.foundation.background
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import device.admin.Process
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -200,6 +207,7 @@ fun ProcessScreen(onBack: () -> Unit) {
                             ProcessRow(proc, onClick = { sheetProc = proc })
                         }
                     }
+                    FastScrollbar(listState, filtered.size, scope)
                 }
             }
         }
@@ -224,6 +232,65 @@ private fun RootDialog(loading: Boolean, ok: Boolean?) {
                     color = Color.White, fontWeight = FontWeight.Bold)
             }
         }
+    }
+}
+
+// function:FastScrollbar — BoxScope extension so .align works; thumb on the right; shows while scrolling/dragging, hides 2s after idle; drag jumps the list. calls: detectDragGestures, listState.scrollToItem.
+@Composable
+private fun BoxScope.FastScrollbar(listState: androidx.compose.foundation.lazy.LazyListState, itemCount: Int, scope: kotlinx.coroutines.CoroutineScope) {
+    if (itemCount == 0) return
+    var dragging by remember { mutableStateOf(false) }
+    var visible by remember { mutableStateOf(false) }
+    val trackHeightPx = remember { mutableStateOf(0f) }
+    val thumbHeightDp = 48.dp
+
+    LaunchedEffect(listState.isScrollInProgress, dragging) {
+        if (listState.isScrollInProgress || dragging) {
+            visible = true
+        } else {
+            delay(2000)
+            visible = false
+        }
+    }
+
+    val alpha by animateFloatAsState(if (visible) 1f else 0f, animationSpec = tween(200), label = "scrollbarAlpha")
+    val fraction = if (itemCount <= 1) 0f else listState.firstVisibleItemIndex.toFloat() / (itemCount - 1).toFloat()
+
+    Box(
+        Modifier
+            .fillMaxHeight()
+            .width(28.dp)
+            .align(Alignment.CenterEnd)
+            .alpha(alpha)
+            .pointerInput(itemCount) {
+                detectDragGestures(
+                    onDragStart = { dragging = true },
+                    onDragEnd = { dragging = false },
+                    onDragCancel = { dragging = false },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        val h = trackHeightPx.value
+                        if (h > 0f) {
+                            val f = (change.position.y / h).coerceIn(0f, 1f)
+                            val target = (f * (itemCount - 1)).toInt().coerceIn(0, itemCount - 1)
+                            scope.launch { listState.scrollToItem(target) }
+                        }
+                    }
+                )
+            }
+            .onGloballyPositioned { trackHeightPx.value = it.size.height.toFloat() }
+    ) {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val thumbTravelPx = with(density) { (trackHeightPx.value - thumbHeightDp.toPx()).coerceAtLeast(0f) }
+        Box(
+            Modifier
+                .align(Alignment.TopEnd)
+                .offset { IntOffset(0, (fraction * thumbTravelPx).toInt()) }
+                .padding(end = 4.dp)
+                .width(4.dp)
+                .height(thumbHeightDp)
+                .background(Color(0xFF00FFFF), RoundedCornerShape(2.dp))
+        )
     }
 }
 
